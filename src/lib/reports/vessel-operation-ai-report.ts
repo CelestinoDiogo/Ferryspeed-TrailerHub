@@ -1,28 +1,17 @@
 import "server-only";
-import { z } from "zod";
 import { completeChat } from "@/lib/ai/openai-client";
 import type { VesselOperationalReportData, VesselOperationAiReportDraft, VesselOperationAiReportSections } from "@/lib/reports/types";
 import { buildVesselOperationCanonicalReport } from "@/lib/reports/vessel-operation-canonical-report";
+import {
+  parseVesselAiJsonContent,
+  resolveVesselOperationAiSections,
+} from "@/lib/reports/vessel-operation-ai-report-sections-parse";
 import {
   buildDeterministicVesselOperationAiReportDraft as buildDeterministicVesselOperationAiReportDraftShared,
   buildDeterministicVesselOperationAiReportSections as buildDeterministicVesselOperationAiReportSectionsShared,
   buildVesselOperationAiReportBody as buildVesselOperationAiReportBodyShared,
   buildVesselOperationAiReportSubject as buildVesselOperationAiReportSubjectShared,
 } from "@/lib/reports/vessel-operation-ai-report-shared";
-
-const aiSectionsSchema = z.object({
-  operationOverview: z.string().trim().min(1),
-  keyStatistics: z.string().trim().min(1),
-  priorityHandling: z.string().trim().min(1),
-  inspectionSummary: z.string().trim().min(1),
-  temperatureCompliance: z.string().trim().min(1),
-  damageSummary: z.string().trim().min(1),
-  operationalIssues: z.string().trim().min(1),
-  alertsGenerated: z.string().trim().min(1),
-  exportActivity: z.string().trim().min(1),
-  overallPerformance: z.string().trim().min(1),
-  recommendations: z.string().trim().min(1),
-});
 
 export function buildDeterministicVesselOperationAiReportSections(data: VesselOperationalReportData): VesselOperationAiReportSections {
   return buildDeterministicVesselOperationAiReportSectionsShared(data);
@@ -42,6 +31,7 @@ export function buildDeterministicVesselOperationAiReportDraft(data: VesselOpera
 
 export async function generateVesselOperationAiSections(data: VesselOperationalReportData): Promise<{ sections: VesselOperationAiReportSections; model: string }> {
   const canonicalReport = buildVesselOperationCanonicalReport(data);
+  const deterministic = buildDeterministicVesselOperationAiReportSections(data);
 
   const result = await completeChat({
     feature: "vessel_summary",
@@ -69,6 +59,7 @@ export async function generateVesselOperationAiSections(data: VesselOperationalR
       "Use front and rear temperature readings separately.",
       "Avoid exaggerated language.",
       "Return JSON with these keys only: operationOverview, keyStatistics, priorityHandling, inspectionSummary, temperatureCompliance, damageSummary, operationalIssues, alertsGenerated, exportActivity, overallPerformance, recommendations.",
+      "Each of those keys must be a non-empty string. Do not return arrays, nulls, or nested objects for section values. recommendations must be one string, not an array.",
     ].join(" "),
     user: JSON.stringify({
       instruction: "Generate the full operational report sections from the live vessel operation data.",
@@ -76,11 +67,11 @@ export async function generateVesselOperationAiSections(data: VesselOperationalR
     }),
   });
 
-  const parsedJson = JSON.parse(result.content) as unknown;
-  const validated = aiSectionsSchema.parse(parsedJson);
+  const parsedJson = parseVesselAiJsonContent(result.content);
+  const { sections } = resolveVesselOperationAiSections(parsedJson, deterministic);
 
   return {
-    sections: validated,
+    sections,
     model: result.model,
   };
 }
