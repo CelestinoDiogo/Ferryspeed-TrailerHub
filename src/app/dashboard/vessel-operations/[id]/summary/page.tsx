@@ -6,6 +6,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { selectBoatReportTrailers } from "@/lib/reports/boat-report-trailers";
 import { buildDeterministicVesselOperationAiReportDraft } from "@/lib/reports/vessel-operation-ai-report-shared";
+import {
+  AI_GENERATE_UNAVAILABLE_WARNING,
+  resolveFailedGenerateAiReportClientState,
+} from "@/lib/reports/vessel-operation-ai-report-generate-fallback";
 import { loadVesselOperationSummaryAndPrintReportData } from "@/lib/reports/report-data";
 import { getTrailerOwnershipBadgeLabel } from "@/lib/trailer-ownership";
 import { formatVesselDateTime } from "@/lib/vessel-operations";
@@ -533,14 +537,23 @@ export default function VesselSummaryPage() {
       setEmailProviderConfigured(Boolean(payload.emailProviderConfigured));
       setLastSavedDraftSignature(getDraftSignature(payload.reportDraft));
       setIsAiReportPreviewOpen(true);
-      setReportNotice(payload.usedFallback ? "A data-based report has been prepared from the current vessel operation records." : "AI report generated successfully.");
+      setReportNotice(
+        payload.usedFallback
+          ? payload.warning || payload.message || AI_GENERATE_UNAVAILABLE_WARNING
+          : payload.warning || payload.message || "AI report generated successfully.",
+      );
     } catch (generateErr) {
       console.error("Unable to generate AI report:", generateErr);
-      handleAiReportError(generateErr, "Unable to generate AI report.");
+      const fallback = resolveFailedGenerateAiReportClientState(reportData);
+      setAiReportDraft(fallback.reportDraft);
+      setDraftHistory(fallback.draftHistory);
+      setLastSavedDraftSignature(getDraftSignature(fallback.reportDraft));
+      setIsAiReportPreviewOpen(true);
+      setReportNotice(fallback.notice);
     } finally {
       setIsAiReportGenerating(false);
     }
-  }, [getDraftSignature, handleAiReportError, hasUnsavedAiEdits, operationId, reportData, requestAiReport]);
+  }, [getDraftSignature, hasUnsavedAiEdits, operationId, reportData, requestAiReport]);
 
   const saveAiReportDraft = useCallback(async () => {
     if (!operationId || !aiReportDraft) {

@@ -99,6 +99,7 @@ describe("vessel report email", () => {
     expect(sendRoute).toContain("sendVesselReportEmail");
     expect(sendRoute).not.toContain("OPENAI_API_KEY");
     expect(generateRoute).toContain("usedFallback");
-    expect(generateRoute).toContain("A data-based report has been prepared from the current vessel operation records.");
+    expect(generateRoute).toContain("AI_GENERATE_UNAVAILABLE_WARNING");
+    expect(generateRoute).toContain("REPORT_HISTORY_UNAVAILABLE_WARNING");
   });
 });

@@ -23,6 +23,7 @@ Set these additional private server-side variables for automation scheduler exec
 - `AUTOMATION_SCHEDULER_TOKEN`
 
 On Cloudflare, define the OpenAI variables in the Worker environment or secrets for the deployed app. Keep `OPENAI_API_KEY` private and do not expose it to the browser.
+`OPENAI_MODEL` is optional. The application defaults to `gpt-4o-mini` when it is unset. Production may set `OPENAI_MODEL=gpt-4o-mini` as a Worker plaintext variable so the intended model is explicit. Do not prefix it with `NEXT_PUBLIC_`.
 Define `SUPABASE_SERVICE_ROLE_KEY` and `AUTOMATION_SCHEDULER_TOKEN` as private Worker secrets/variables only. Do not prefix them with `NEXT_PUBLIC_`.
 
 ## Deployment

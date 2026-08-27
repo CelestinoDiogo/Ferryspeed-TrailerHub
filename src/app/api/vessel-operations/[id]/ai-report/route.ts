@@ -1,4 +1,11 @@
 import { z } from "zod";
+import { OpenAiClientError } from "@/lib/ai/openai-client";
+import type { OpenAiFailureCategory } from "@/lib/ai/openai-error";
+import {
+  AI_GENERATE_UNAVAILABLE_WARNING,
+  REPORT_HISTORY_UNAVAILABLE_WARNING,
+  combineGenerateWarnings,
+} from "@/lib/reports/vessel-operation-ai-report-generate-fallback";
 import {
   buildDeterministicVesselOperationAiReportDraft,
   buildVesselOperationAiReportBody,
@@ -150,7 +157,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
     let reportDraft = buildDeterministicVesselOperationAiReportDraft(liveData);
     let usedFallback = true;
-    let message: string | null = "A data-based report has been prepared from the current vessel operation records.";
+    let aiFailureCategory: OpenAiFailureCategory | null = process.env.OPENAI_API_KEY ? null : "not_configured";
+    const warnings: string[] = [];
 
     const apiKey = process.env.OPENAI_API_KEY;
     if (apiKey) {
@@ -176,14 +184,36 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           status: "draft",
         };
         usedFallback = false;
-        message = null;
+        aiFailureCategory = null;
       } catch (error) {
-        console.error("AI report generation failed:", error);
-        message = "A data-based report has been prepared from the current vessel operation records.";
+        const category =
+          error instanceof OpenAiClientError
+            ? error.category
+            : "unavailable";
+        aiFailureCategory = category;
+        console.error("AI report generation failed:", {
+          name: error instanceof Error ? error.name : "unknown",
+          category,
+        });
+        warnings.push(AI_GENERATE_UNAVAILABLE_WARNING);
       }
+    } else {
+      warnings.push(AI_GENERATE_UNAVAILABLE_WARNING);
     }
 
-    const { history } = await loadVesselReportHistory(supabase, parsedParams.id);
+    let history: Awaited<ReturnType<typeof loadVesselReportHistory>>["history"] = [];
+    try {
+      const loaded = await loadVesselReportHistory(supabase, parsedParams.id);
+      history = loaded.history;
+    } catch (error) {
+      console.error("vessel_report_history_failed", {
+        errorName: error instanceof Error ? error.name : "unknown",
+      });
+      history = [];
+      warnings.push(REPORT_HISTORY_UNAVAILABLE_WARNING);
+    }
+
+    const warning = combineGenerateWarnings(warnings) || null;
 
     return Response.json({
       report: null,
@@ -192,7 +222,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       draftHistory: history,
       emailProviderConfigured: isEmailProviderConfigured(),
       usedFallback,
-      message,
+      message: warning,
+      warning,
+      aiFailureCategory,
     });
   } catch (error) {
     console.error("Generate AI report failed:", error);

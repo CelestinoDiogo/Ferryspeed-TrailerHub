@@ -1,23 +1,47 @@
 import "server-only";
 
+import {
+  classifyOpenAiFailure,
+  extractOpenAiSafeErrorFields,
+  logOpenAiRequestFailed,
+  type OpenAiFailureCategory,
+} from "@/lib/ai/openai-error";
 import { shouldSkipTranslation } from "@/lib/ai/translation-policy";
 
 export const AI_FEATURES = ["translation", "damage_report", "vessel_summary", "email_draft", "assistant"] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
+export const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
 
 export class OpenAiClientError extends Error {
   status: number;
+  category: OpenAiFailureCategory;
+  providerStatus: number | null;
+  providerType: string | null;
+  providerCode: string | null;
 
-  constructor(message: string, status = 502) {
+  constructor(
+    message: string,
+    status = 502,
+    extras?: {
+      category?: OpenAiFailureCategory;
+      providerStatus?: number | null;
+      providerType?: string | null;
+      providerCode?: string | null;
+    },
+  ) {
     super(message);
     this.name = "OpenAiClientError";
     this.status = status;
+    this.category = extras?.category ?? "unavailable";
+    this.providerStatus = extras?.providerStatus ?? null;
+    this.providerType = extras?.providerType ?? null;
+    this.providerCode = extras?.providerCode ?? null;
   }
 }
 
 export const isOpenAiConfigured = () => Boolean(process.env.OPENAI_API_KEY);
 
-export const getOpenAiModel = () => process.env.OPENAI_MODEL || "gpt-4o-mini";
+export const getOpenAiModel = () => process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
 
 type CompleteChatInput = {
   feature: AiFeature;
@@ -37,7 +61,7 @@ type CompleteChatResult = {
 export async function completeChat(input: CompleteChatInput): Promise<CompleteChatResult> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
-    throw new OpenAiClientError("AI is not configured.", 412);
+    throw new OpenAiClientError("AI is not configured.", 412, { category: "not_configured" });
   }
 
   const model = getOpenAiModel();
@@ -64,7 +88,25 @@ export async function completeChat(input: CompleteChatInput): Promise<CompleteCh
     });
 
     if (!response.ok) {
-      throw new OpenAiClientError("AI request failed.", response.status >= 500 ? 502 : 502);
+      let type: string | null = null;
+      let code: string | null = null;
+      try {
+        const errorPayload: unknown = await response.json();
+        const extracted = extractOpenAiSafeErrorFields(errorPayload);
+        type = extracted.type;
+        code = extracted.code;
+      } catch {
+        type = null;
+        code = null;
+      }
+
+      logOpenAiRequestFailed({ status: response.status, type, code });
+      throw new OpenAiClientError("AI request failed.", 502, {
+        category: classifyOpenAiFailure({ httpStatus: response.status, type, code }),
+        providerStatus: response.status,
+        providerType: type,
+        providerCode: code,
+      });
     }
 
     const payload = (await response.json()) as {
@@ -81,7 +123,10 @@ export async function completeChat(input: CompleteChatInput): Promise<CompleteCh
       throw error;
     }
 
-    throw new OpenAiClientError("AI is currently unavailable.", 502);
+    logOpenAiRequestFailed({ status: null, type: null, code: null });
+    throw new OpenAiClientError("AI is currently unavailable.", 502, {
+      category: classifyOpenAiFailure({ network: true }),
+    });
   } finally {
     clearTimeout(timeoutId);
   }

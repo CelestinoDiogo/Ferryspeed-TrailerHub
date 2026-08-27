@@ -251,6 +251,15 @@ export type VesselOperationAiReportHistoryItem = {
   status: "draft" | "final" | "sent";
 };
 
+export type VesselOperationAiFailureCategory =
+  | "invalid_api_key"
+  | "insufficient_quota"
+  | "rate_limit"
+  | "model_not_found"
+  | "invalid_request"
+  | "unavailable"
+  | "not_configured";
+
 export type VesselOperationAiReportResponse = {
   report: null;
   reportData?: VesselOperationalReportData | null;
@@ -259,6 +268,8 @@ export type VesselOperationAiReportResponse = {
   emailProviderConfigured?: boolean;
   usedFallback: boolean;
   message: string | null;
+  warning?: string | null;
+  aiFailureCategory?: VesselOperationAiFailureCategory | null;
 };
 
 export type VesselOperationReportLibraryItem = {
