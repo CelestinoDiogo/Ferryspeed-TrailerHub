@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { completeChat } from "@/lib/ai/openai-client";
 import type { AIReportNarrative, VesselOperationalReportData } from "@/lib/reports/types";
 
 const aiNarrativeSchema = z.object({
@@ -8,8 +9,6 @@ const aiNarrativeSchema = z.object({
   recommendations: z.array(z.string().trim().min(1)).min(1),
   conclusion: z.string().trim().min(1),
 });
-
-const modelName = process.env.OPENAI_MODEL || "gpt-4o-mini";
 
 const SYSTEM_INSTRUCTIONS = [
   "You are an operational reporting assistant for a professional freight and ferry operations company.",
@@ -26,58 +25,22 @@ const SYSTEM_INSTRUCTIONS = [
 ].join(" ");
 
 export async function generateAIReportNarrative(data: VesselOperationalReportData): Promise<{ narrative: AIReportNarrative; model: string }> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    throw new Error("Missing OPENAI_API_KEY.");
-  }
-
-  const payload = {
-    model: modelName,
-    response_format: { type: "json_object" },
-    messages: [
-      {
-        role: "system",
-        content: SYSTEM_INSTRUCTIONS,
-      },
-      {
-        role: "user",
-        content: JSON.stringify({
-          instruction: "Generate the operational narrative fields only.",
-          operationFacts: data,
-        }),
-      },
-    ],
+  const result = await completeChat({
+    feature: "vessel_summary",
+    json: true,
     temperature: 0.2,
-  };
-
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(payload),
+    system: SYSTEM_INSTRUCTIONS,
+    user: JSON.stringify({
+      instruction: "Generate the operational narrative fields only.",
+      operationFacts: data,
+    }),
   });
 
-  if (!response.ok) {
-    const errorBody = await response.text();
-    throw new Error(`OpenAI API error ${response.status}: ${errorBody}`);
-  }
-
-  const dataResponse = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string | null } }>;
-  };
-
-  const rawContent = dataResponse.choices?.[0]?.message?.content;
-  if (!rawContent) {
-    throw new Error("OpenAI API returned empty response content.");
-  }
-
-  const parsedJson = JSON.parse(rawContent) as unknown;
+  const parsedJson = JSON.parse(result.content) as unknown;
   const validated = aiNarrativeSchema.parse(parsedJson);
 
   return {
     narrative: validated,
-    model: modelName,
+    model: result.model,
   };
 }

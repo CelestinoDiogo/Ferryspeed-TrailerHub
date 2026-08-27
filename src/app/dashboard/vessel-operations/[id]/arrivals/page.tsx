@@ -13,12 +13,14 @@ import { PrintReportLayout } from "@/components/print/print-report-layout";
 import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
 import { ConfirmReceptionModal } from "../components/confirm-reception-modal";
+import { VesselArrivalTrailerActions } from "../components/vessel-arrival-trailer-actions";
 import { useVesselReception } from "../hooks/use-vessel-reception";
 import { markVesselTrailerDischarged } from "@/lib/operations/mark-vessel-trailer-discharged";
 import { loadVesselArrivalsReportData } from "@/lib/reports/report-data";
 import { supabase } from "@/lib/supabase";
 import {
   canConfirmVesselTrailerReception,
+  canStartVesselTrailerInspection,
   formatVesselDateTime,
   getVesselArrivalWorkflowLabel,
   getVesselArrivalWorkflowState,
@@ -31,6 +33,7 @@ import {
   getVesselTrailerDischargedAt,
   getVesselTrailerStatusClass,
   getVesselTrailerStatusLabel,
+  isVesselTrailerInspectionComplete,
   matchesVesselOperationalListFilter,
   sortVesselOperationTrailersForArrivals,
   type VesselOperationRecord,
@@ -59,6 +62,15 @@ const statusFilters: Array<{ key: StatusFilter; label: string }> = [
   { key: "cancelled", label: "Cancelled" },
 ];
 
+const parseStatusFilter = (value: string | null): StatusFilter =>
+  statusFilters.some((filter) => filter.key === value) ? (value as StatusFilter) : "all";
+
+const parseDateFilter = (value: string | null): DateFilter =>
+  value === "today" || value === "tomorrow" || value === "custom" ? value : "all";
+
+const parsePriorityFilter = (value: string | null): "all" | "priority" | "normal" =>
+  value === "priority" || value === "normal" ? value : "all";
+
 const getDateKey = (value?: string | null) => {
   if (!value) return null;
 
@@ -73,6 +85,22 @@ const buildReturnTo = (pathname: string, searchParams: URLSearchParams) => {
   const query = searchParams.toString();
   const candidate = query ? `${pathname}?${query}` : pathname;
   return candidate.startsWith("/") && !candidate.startsWith("//") ? candidate : "/dashboard/vessel-operations";
+};
+
+const buildArrivalListSearchParams = (input: {
+  statusFilter: StatusFilter;
+  dateFilter: DateFilter;
+  customDate: string;
+  priorityFilter: "all" | "priority" | "normal";
+  searchText: string;
+}) => {
+  const params = new URLSearchParams();
+  if (input.statusFilter !== "all") params.set("status", input.statusFilter);
+  if (input.dateFilter !== "all") params.set("date", input.dateFilter);
+  if (input.dateFilter === "custom" && input.customDate) params.set("customDate", input.customDate);
+  if (input.priorityFilter !== "all") params.set("priority", input.priorityFilter);
+  if (input.searchText.trim()) params.set("q", input.searchText.trim());
+  return params;
 };
 
 const resolveOperatorName = async () => {
@@ -133,15 +161,14 @@ function VesselArrivalsPageContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const operationId = typeof params?.id === "string" ? params.id : "";
-  const returnTo = buildReturnTo(pathname, searchParams);
 
   const [operation, setOperation] = useState<VesselOperationRecord | null>(null);
   const [trailers, setTrailers] = useState<VesselOperationTrailerRecord[]>([]);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [dateFilter, setDateFilter] = useState<DateFilter>("all");
-  const [customDate, setCustomDate] = useState("");
-  const [searchText, setSearchText] = useState("");
-  const [priorityFilter, setPriorityFilter] = useState<"all" | "priority" | "normal">("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => parseStatusFilter(searchParams.get("status")));
+  const [dateFilter, setDateFilter] = useState<DateFilter>(() => parseDateFilter(searchParams.get("date")));
+  const [customDate, setCustomDate] = useState(() => searchParams.get("customDate") ?? "");
+  const [searchText, setSearchText] = useState(() => searchParams.get("q") ?? "");
+  const [priorityFilter, setPriorityFilter] = useState<"all" | "priority" | "normal">(() => parsePriorityFilter(searchParams.get("priority")));
   const [actioningTrailerId, setActioningTrailerId] = useState<string | null>(null);
   const [historyTrailer, setHistoryTrailer] = useState<{ trailerId: string | null; trailerNumber: string | null } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -201,6 +228,20 @@ function VesselArrivalsPageContent() {
 
   const summary = useMemo(() => buildArrivalKpis(trailers), [trailers]);
   const printedAt = getPrintedDateTime();
+  const returnTo = useMemo(
+    () =>
+      buildReturnTo(
+        pathname,
+        buildArrivalListSearchParams({
+          statusFilter,
+          dateFilter,
+          customDate,
+          priorityFilter,
+          searchText,
+        }),
+      ),
+    [customDate, dateFilter, pathname, priorityFilter, searchText, statusFilter],
+  );
 
   const visibleTrailers = useMemo(() => {
     const todayKey = getDateKey(new Date().toISOString());
@@ -600,12 +641,13 @@ function VesselArrivalsPageContent() {
               const workflowLabel = getVesselOperationalQueueLabel(queueStage);
               const inspectionState = getVesselInspectionProgressState(trailer);
               const inspectionLabel = queueStage === "inspection_complete" ? "Inspected" : queueStage === "inspection_pending" ? "Inspection Pending" : getVesselInspectionProgressLabel(inspectionState);
-              const isInspected = queueStage === "inspection_complete";
               const arrivalLabel = workflowLabel;
               const canMarkArrived = (operation.list_status ?? "draft") === "confirmed" && queueStage === "pending_discharge";
               const canUndo = queueStage === "reception_pending";
               const canConfirmReception = canConfirmVesselTrailerReception(trailer, operation);
-              const canOpenInspection = queueStage === "inspection_pending" || queueStage === "inspection_complete";
+              const canStartInspection = canStartVesselTrailerInspection(trailer);
+              const canViewInspection = isVesselTrailerInspectionComplete(trailer);
+              const inspectionHref = `/dashboard/vessel-operations/${operation.id}/boat-check/${trailer.id}?returnTo=${encodeURIComponent(returnTo)}`;
 
               return (
                 <article key={trailer.id} className="rounded-3xl border border-white/10 bg-slate-900/70 p-4 shadow-lg shadow-black/20 backdrop-blur sm:p-5">
@@ -639,76 +681,22 @@ function VesselArrivalsPageContent() {
                       <p className="text-sm text-slate-300">Raw Status: {getVesselTrailerStatusLabel((trailer.status ?? "expected") as VesselOperationTrailerRecord["status"])}</p>
                     </div>
 
-                    <div className="flex flex-col gap-2 lg:min-w-56">
-                      {canMarkArrived ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleMarkArrived(trailer)}
-                          disabled={actioningTrailerId === trailer.id}
-                          className="rounded-2xl bg-cyan-500 px-5 py-4 text-lg font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-60"
-                        >
-                          {actioningTrailerId === trailer.id ? "Updating..." : "Mark Arrived"}
-                        </button>
-                      ) : canConfirmReception ? (
-                        <button
-                          type="button"
-                          onClick={() => void reception.openReception(trailer)}
-                          disabled={actioningTrailerId === trailer.id}
-                          className="rounded-2xl bg-emerald-500 px-5 py-4 text-lg font-semibold text-emerald-950 hover:bg-emerald-400 disabled:opacity-60"
-                        >
-                          Confirm Reception
-                        </button>
-                      ) : canOpenInspection ? (
-                        <Link
-                          href={`/dashboard/vessel-operations/${operation.id}/boat-check/${trailer.id}?returnTo=${encodeURIComponent(returnTo)}`}
-                          className="rounded-2xl bg-cyan-500 px-5 py-4 text-center text-lg font-semibold text-slate-950 hover:bg-cyan-400"
-                        >
-                          {isInspected ? "View Inspection" : "Start Inspection"}
-                        </Link>
-                      ) : null}
-
-                      <details className="group rounded-2xl border border-white/10 bg-slate-950/60">
-                        <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-slate-100 marker:content-none">More Actions</summary>
-                        <div className="flex flex-col gap-2 border-t border-white/10 px-3 pb-3 pt-2">
-                          {canUndo ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleUndoArrived(trailer)}
-                              disabled={actioningTrailerId === trailer.id}
-                              className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-xs font-semibold text-amber-100 hover:bg-amber-500/20 disabled:opacity-60"
-                            >
-                              {actioningTrailerId === trailer.id ? "Reverting..." : "Undo Arrived"}
-                            </button>
-                          ) : null}
-
-                          {canOpenInspection ? (
-                            <Link
-                              href={`/dashboard/vessel-operations/${operation.id}/boat-check/${trailer.id}?returnTo=${encodeURIComponent(returnTo)}`}
-                              className="rounded-xl border border-white/10 bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700"
-                            >
-                              {isInspected ? "View Inspection" : "Start Inspection"}
-                            </Link>
-                          ) : null}
-
-                          <button
-                            type="button"
-                            onClick={() => setHistoryTrailer({ trailerId: trailer.trailer_id ?? null, trailerNumber: trailer.trailer_number ?? null })}
-                            className="rounded-xl border border-white/10 bg-slate-800 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-slate-700"
-                          >
-                            History
-                          </button>
-                        </div>
-                      </details>
-
-                      {trailer.arrival_record_id ? (
-                        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
-                          <p className="font-semibold">Received</p>
-                          <p className="mt-1 text-emerald-200">
-                            {trailer.assigned_position ? `Compound Position: ${trailer.assigned_position}` : "Local Trailer"}
-                          </p>
-                        </div>
-                      ) : null}
-                    </div>
+                    <VesselArrivalTrailerActions
+                      actioningTrailerId={actioningTrailerId}
+                      assignedPosition={trailer.assigned_position}
+                      canConfirmReception={canConfirmReception}
+                      canMarkArrived={canMarkArrived}
+                      canStartInspection={canStartInspection}
+                      canUndoArrived={canUndo}
+                      canViewInspection={canViewInspection}
+                      inspectionHref={inspectionHref}
+                      isReceived={Boolean(trailer.arrival_record_id)}
+                      trailerId={trailer.id}
+                      onConfirmReception={() => void reception.openReception(trailer)}
+                      onMarkArrived={() => void handleMarkArrived(trailer)}
+                      onOpenHistory={() => setHistoryTrailer({ trailerId: trailer.trailer_id ?? null, trailerNumber: trailer.trailer_number ?? null })}
+                      onUndoArrived={() => void handleUndoArrived(trailer)}
+                    />
                   </div>
                 </article>
               );

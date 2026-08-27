@@ -1,4 +1,5 @@
 import "server-only";
+import { completeChat, isOpenAiConfigured } from "@/lib/ai/openai-client";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadTrailerOperationalProfile, type TrailerOperationalProfile } from "@/lib/operations/trailer-operational-engine";
@@ -268,8 +269,6 @@ const inferIntentFromRules = (question: string): AiAssistantIntent => {
   return { intent: "unknown", limit: DEFAULT_LIST_LIMIT };
 };
 
-const getOpenAiModel = () => process.env.OPENAI_MODEL || "gpt-4o-mini";
-
 const buildOpenAiPrompt = (question: string) => [
   "You are a strict intent interpreter for a read-only trailer operations assistant.",
   "Choose exactly one intent from this list: find_trailer, count_compound, list_compound, count_empty, list_empty, count_loaded, list_loaded, list_waiting_compound, arrivals_today, departures_today, count_arrivals_today, count_departures_today, vessel_operations_today, operations_summary_today, export_by_status, trailers_by_customer, trailers_with_damage, trailers_with_temperature_alert, latest_inspection, trailer_history, unknown.",
@@ -279,44 +278,21 @@ const buildOpenAiPrompt = (question: string) => [
 ].join(" ");
 
 const callOpenAiInterpreter = async (question: string) => {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
+  if (!isOpenAiConfigured()) {
     return { intent: inferIntentFromRules(question), provider: "rules" as const };
   }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
-
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: getOpenAiModel(),
-        temperature: 0,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: buildOpenAiPrompt(question) },
-          { role: "user", content: question },
-        ],
-      }),
+    const result = await completeChat({
+      feature: "assistant",
+      json: true,
+      temperature: 0,
+      timeoutMs: OPENAI_TIMEOUT_MS,
+      system: buildOpenAiPrompt(question),
+      user: question,
     });
 
-    if (!response.ok) {
-      throw new Error(`OpenAI API error ${response.status}`);
-    }
-
-    const payload = (await response.json()) as { choices?: Array<{ message?: { content?: string | null } }> };
-    const raw = payload.choices?.[0]?.message?.content;
-    if (!raw) {
-      throw new Error("Empty OpenAI response.");
-    }
-
-    const parsed = openAiIntentResponseSchema.parse(JSON.parse(raw)) as OpenAiIntentPayload;
+    const parsed = openAiIntentResponseSchema.parse(JSON.parse(result.content)) as OpenAiIntentPayload;
     const normalizedIntent = {
       intent: parsed.intent,
       trailerNumber: typeof parsed.trailerNumber === "string" ? normalizeTrailerNumber(parsed.trailerNumber) : undefined,
@@ -328,10 +304,8 @@ const callOpenAiInterpreter = async (question: string) => {
 
     return { intent: normalizedIntent, provider: "openai" as const };
   } catch (error) {
-    console.error("AI Assistant interpreter fallback:", error);
+    console.error("AI Assistant interpreter fallback:", error instanceof Error ? error.name : "unknown");
     return { intent: inferIntentFromRules(question), provider: "rules" as const };
-  } finally {
-    clearTimeout(timeoutId);
   }
 };
 

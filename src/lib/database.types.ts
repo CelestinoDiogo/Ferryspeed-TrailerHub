@@ -694,6 +694,28 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["vessel_operation_report_send_history"]["Row"]>;
         Relationships: [];
       };
+      operational_email_send_history: {
+        Row: {
+          id: string;
+          email_kind: string;
+          vessel_operation_id: string | null;
+          vessel_trailer_id: string | null;
+          trailer_number: string | null;
+          subject: string;
+          recipients: Json;
+          cc: Json;
+          photo_ids: Json;
+          delivery_status: string;
+          provider_message_id: string | null;
+          error_code: string | null;
+          sent_at: string | null;
+          sent_by: string | null;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["operational_email_send_history"]["Row"]>;
+        Update: Partial<Database["public"]["Tables"]["operational_email_send_history"]["Row"]>;
+        Relationships: [];
+      };
     };
     Views: {
       compound_waiting_active: {

@@ -76,6 +76,25 @@ export function VesselPrintStyles() {
           break-after: avoid-page;
           page-break-after: avoid;
         }
+
+        .vessel-print-report .print-header-grid {
+          display: grid !important;
+          grid-template-columns: minmax(96px, 160px) minmax(0, 1fr) !important;
+          gap: 12px 16px !important;
+        }
+
+        .vessel-print-report .print-header-meta {
+          grid-column: 1 / -1 !important;
+          text-align: left !important;
+        }
+
+        .vessel-print-report .print-header-title,
+        .vessel-print-report .print-header-meta,
+        .vessel-print-report h1 {
+          min-width: 0 !important;
+          overflow-wrap: anywhere !important;
+          word-break: break-word !important;
+        }
       }
     `}</style>
   );

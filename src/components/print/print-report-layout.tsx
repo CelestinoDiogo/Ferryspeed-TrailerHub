@@ -10,9 +10,10 @@ export function PrintReportLayout({ orientation = "portrait", children, classNam
   return (
     <section
       id="print-report-root"
-      className={`print-only print-document ${orientation === "landscape" ? "print-landscape" : "print-portrait"} ${className}`.trim()}
+      className={`print-only print-document standard-report ${orientation === "landscape" ? "print-landscape" : "print-portrait"} ${className}`.trim()}
     >
-      {children}
+      <div className="print-watermark" aria-hidden="true" />
+      <div className="print-report-content">{children}</div>
     </section>
   );
 }

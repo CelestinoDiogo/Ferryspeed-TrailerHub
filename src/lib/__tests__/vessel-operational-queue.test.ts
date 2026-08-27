@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canStartVesselTrailerInspection,
   computeVesselOperationSummary,
   getVesselArrivalWorkflowState,
   getVesselOperationalQueueStage,
@@ -228,5 +229,49 @@ describe("vessel operational queue stages", () => {
 
     expect(summary.inspectionPending).toBe(1);
     expect(summary.arrived).toBe(2);
+  });
+});
+
+describe("vessel inspection start eligibility", () => {
+  it("allows inspection as soon as the trailer is arrived, even when reception is pending", () => {
+    const arrived = makeTrailer({
+      status: "arrived",
+      arrival_status: "arrived",
+      discharged_at: "2026-08-24T08:00:00.000Z",
+    });
+
+    expect(getVesselOperationalQueueStage(arrived)).toBe("reception_pending");
+    expect(canStartVesselTrailerInspection(arrived)).toBe(true);
+  });
+
+  it("keeps inspection available after reception until the check is complete", () => {
+    const received = makeTrailer({
+      status: "arrived",
+      arrival_status: "arrived",
+      discharged_at: "2026-08-24T08:00:00.000Z",
+      arrival_record_id: "arrival-1",
+      arrival_confirmed_at: "2026-08-24T08:10:00.000Z",
+    });
+
+    expect(getVesselOperationalQueueStage(received)).toBe("inspection_pending");
+    expect(canStartVesselTrailerInspection(received)).toBe(true);
+  });
+
+  it("does not offer inspection before discharge or after completion", () => {
+    const expected = makeTrailer();
+    const completed = makeTrailer({
+      status: "inspected",
+      arrival_status: "arrived",
+      arrival_record_id: "arrival-1",
+      inspection_completed_at: "2026-08-24T09:00:00.000Z",
+    });
+    const cancelled = makeTrailer({
+      arrival_status: "cancelled",
+      status: "not_arrived",
+    });
+
+    expect(canStartVesselTrailerInspection(expected)).toBe(false);
+    expect(canStartVesselTrailerInspection(completed)).toBe(false);
+    expect(canStartVesselTrailerInspection(cancelled)).toBe(false);
   });
 });

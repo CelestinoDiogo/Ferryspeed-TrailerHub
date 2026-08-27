@@ -2,6 +2,78 @@
   display: none;
 }
 
+.print-watermark {
+  display: none;
+}
+
+.standard-report {
+  position: relative;
+  background: #ffffff;
+}
+
+.standard-report .print-watermark {
+  display: block;
+  position: absolute;
+  inset: 10%;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url("/branding/ferryspeed map.png");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  opacity: 0.06;
+}
+
+.standard-report .print-report-content {
+  position: relative;
+  z-index: 1;
+}
+
+.print-header-grid {
+  display: grid;
+  grid-template-columns: minmax(96px, 180px) minmax(0, 1fr);
+  gap: 12px 20px;
+  align-items: start;
+}
+
+.print-header-title,
+.print-header-meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.print-header-meta {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 900px) {
+  .print-header-grid {
+    grid-template-columns: minmax(96px, 180px) minmax(0, 1fr) minmax(160px, 240px);
+  }
+
+  .print-header-meta {
+    grid-column: auto;
+    text-align: right;
+  }
+}
+
+.print-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 8px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.print-page-number::after {
+  content: counter(page);
+}
+
 @media print {
   @page {
     size: A4 landscape;
@@ -213,5 +285,72 @@
   .print-only * {
     box-shadow: none !important;
     text-shadow: none !important;
+  }
+
+  .print-watermark {
+    display: block !important;
+    visibility: visible !important;
+    position: fixed !important;
+    inset: 14% !important;
+    z-index: 0 !important;
+    pointer-events: none !important;
+    background-image: url("/branding/ferryspeed map.png") !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+    background-size: contain !important;
+    opacity: 0.07 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .print-report-content,
+  .print-header,
+  .print-summary,
+  .print-filters,
+  .print-table-wrapper,
+  .print-footer,
+  .standard-report > .print-report-content {
+    position: relative !important;
+    z-index: 1 !important;
+  }
+
+  .print-header-grid {
+    display: grid !important;
+    grid-template-columns: minmax(96px, 160px) minmax(0, 1fr) !important;
+    gap: 12px 16px !important;
+    align-items: start !important;
+  }
+
+  .print-header-logo {
+    max-width: 160px !important;
+    height: auto !important;
+  }
+
+  .print-header-title,
+  .print-header-meta,
+  .print-header h1,
+  .print-filter-card p,
+  .print-summary-card p {
+    min-width: 0 !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    white-space: normal !important;
+  }
+
+  .print-header-meta {
+    grid-column: 1 / -1 !important;
+    text-align: left !important;
+  }
+
+  .print-footer {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    margin-top: 12px !important;
+    padding-top: 8px !important;
+    border-top: 1px solid #d1d5db !important;
+    font-size: 10px !important;
+    color: #64748b !important;
   }
 }

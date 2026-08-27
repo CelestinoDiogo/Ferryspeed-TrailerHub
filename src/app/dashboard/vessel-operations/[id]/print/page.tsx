@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { PrintButton } from "@/components/print/print-button";
+import { StandardReportShell } from "@/components/print/standard-report-shell";
+import { PrintFilters } from "@/components/print/print-filters";
 import { selectBoatReportTrailers } from "@/lib/reports/boat-report-trailers";
 import { loadVesselOperationSummaryAndPrintReportData } from "@/lib/reports/report-data";
 import { supabase } from "@/lib/supabase";
@@ -226,6 +228,8 @@ export default function VesselOperationPrintPage() {
     { label: "Expected Arrival", value: reportData.operation.expectedArrivalAt ? formatVesselDateTime(reportData.operation.expectedArrivalAt) : null },
     { label: "Actual Arrival", value: reportData.operation.actualArrivalAt ? formatVesselDateTime(reportData.operation.actualArrivalAt) : null },
     { label: "Status", value: formatStatusLabel(reportData.operation.status) },
+    { label: "List Confirmed", value: reportData.operation.listConfirmedAt ? formatVesselDateTime(reportData.operation.listConfirmedAt) : "Not confirmed" },
+    { label: "Completion", value: reportData.operation.operationCompletedAt ? formatVesselDateTime(reportData.operation.operationCompletedAt) : "Not completed" },
     { label: "Report Date", value: formatVesselDateTime(reportData.operation.operationCompletedAt ?? reportData.operation.actualArrivalAt ?? generatedAt) },
   ].filter((item) => item.value);
 
@@ -245,42 +249,17 @@ export default function VesselOperationPrintPage() {
           />
         </div>
 
-        <article id="print-report-root" className="vessel-print-report mx-auto w-full max-w-5xl rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm sm:p-8 print-document print-portrait">
-            <header className="avoid-print-break border-b border-slate-200 pb-6">
-              <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-                <div className="flex items-start gap-4">
-                  <img
-                    src="/branding/ferryspeed logo.png"
-                    alt="Ferryspeed"
-                    width={168}
-                    height={72}
-                    className="h-auto w-auto max-w-[168px]"
-                    loading="eager"
-                  />
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.3em] text-slate-500">Ferryspeed TrailerHub</p>
-                    <h1 className="mt-2 text-3xl font-semibold text-slate-950">Vessel Operations Report</h1>
-                    <p className="mt-2 text-sm text-slate-600">Professional vessel operation summary and inspection report.</p>
-                  </div>
-                </div>
-
-                <div className="grid gap-2 text-sm text-slate-700 sm:text-right">
-                  <p><span className="font-semibold text-slate-900">Generated:</span> {formatVesselDateTime(generatedAt)}</p>
-                  <p><span className="font-semibold text-slate-900">Status:</span> {formatStatusLabel(reportData.operation.status)}</p>
-                  <p><span className="font-semibold text-slate-900">List Confirmed:</span> {formatVesselDateTime(reportData.operation.listConfirmedAt)}</p>
-                  <p><span className="font-semibold text-slate-900">Completion:</span> {reportData.operation.operationCompletedAt ? formatVesselDateTime(reportData.operation.operationCompletedAt) : "Not completed"}</p>
-                </div>
-              </div>
-
-              <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {overviewRows.map((row) => (
-                  <div key={row.label}>
-                    <p className="text-xs uppercase tracking-[0.2em] text-slate-500">{row.label}</p>
-                    <p className="mt-1 font-semibold text-slate-950">{row.value}</p>
-                  </div>
-                ))}
-              </div>
-            </header>
+        <StandardReportShell
+          title="Vessel Operations Report"
+          subtitle="Professional vessel operation summary and inspection report."
+          printedAt={formatVesselDateTime(generatedAt)}
+          className="vessel-print-report mx-auto w-full max-w-5xl rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm sm:p-8"
+          headerExtras={
+            <PrintFilters
+              items={overviewRows.map((row) => ({ label: row.label, value: String(row.value) }))}
+            />
+          }
+        >
 
             <section className="avoid-print-break mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-10">
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><p className="text-xs uppercase tracking-[0.2em] text-slate-500">Total Listed</p><p className="mt-2 text-2xl font-bold text-slate-950">{reportData.statistics.totalTrailers}</p></div>
@@ -422,6 +401,8 @@ export default function VesselOperationPrintPage() {
                           <div key={photo.id} className="detail-print-card print-photo-card overflow-hidden rounded-2xl border border-slate-200 bg-white">
                             <div className="relative print-photo-frame aspect-[4/3] w-full bg-slate-100">
                               {photo.url ? (
+                                // Native img is required for print/PDF photo rendering.
+                                // eslint-disable-next-line @next/next/no-img-element
                                 <img
                                   src={photo.url}
                                   alt={photo.caption ?? `${trailer.trailerNumber} inspection photo`}
@@ -453,7 +434,7 @@ export default function VesselOperationPrintPage() {
                 <p className="mt-3 whitespace-pre-wrap text-sm text-slate-700">{operationNotes}</p>
               </section>
             ) : null}
-        </article>
+        </StandardReportShell>
       </div>
       </main>
   );

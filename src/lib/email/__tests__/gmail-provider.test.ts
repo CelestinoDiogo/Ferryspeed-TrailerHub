@@ -1,0 +1,261 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+const TOKEN_URL = "https://oauth2.googleapis.com/token";
+const SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
+
+const gmailEnv = {
+  GMAIL_CLIENT_ID: "test-client-id",
+  GMAIL_CLIENT_SECRET: "test-client-secret",
+  GMAIL_REFRESH_TOKEN: "test-refresh-token",
+  GMAIL_FROM_EMAIL: "sender@example.com",
+  GMAIL_FROM_NAME: "Ferryspeed TrailerHub",
+};
+
+const decodeRawMime = (raw: string) => {
+  const padded = raw.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(raw.length / 4) * 4, "=");
+  return Buffer.from(padded, "base64").toString("utf8");
+};
+
+describe("gmail provider", () => {
+  const fetchMock = vi.fn();
+  const envKeys = [
+    "GMAIL_CLIENT_ID",
+    "GMAIL_CLIENT_SECRET",
+    "GMAIL_REFRESH_TOKEN",
+    "GMAIL_FROM_EMAIL",
+    "GMAIL_FROM_NAME",
+    "DAMAGE_REPORT_TO_EMAIL",
+    "DAMAGE_REPORT_RECIPIENT",
+  ] as const;
+  const originalValues: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.restoreAllMocks();
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const key of envKeys) {
+      originalValues[key] = process.env[key];
+      delete process.env[key];
+    }
+    Object.assign(process.env, gmailEnv);
+  });
+
+  afterEach(() => {
+    for (const key of envKeys) {
+      if (originalValues[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = originalValues[key];
+      }
+    }
+    vi.unstubAllGlobals();
+  });
+
+  const loadProvider = async () => import("@/lib/email/gmail-provider");
+
+  const expectSafeError = (error: unknown) => {
+    expect(error).toBeInstanceOf((globalThis as { Error: typeof Error }).Error);
+    const message = error instanceof Error ? error.message : String(error);
+    expect(message).not.toContain("test-client-secret");
+    expect(message).not.toContain("test-refresh-token");
+    expect(message).not.toContain("ya29.");
+    expect(message).not.toContain("access_token");
+  };
+
+  const expectSafeLogs = () => {
+    for (const call of vi.mocked(console.error).mock.calls) {
+      const serialized = JSON.stringify(call);
+      expect(serialized).not.toContain("test-client-secret");
+      expect(serialized).not.toContain("test-refresh-token");
+      expect(serialized).not.toContain("ya29.");
+    }
+  };
+
+  it("reports Gmail as unconfigured when sender or OAuth secrets are missing", async () => {
+    delete process.env.GMAIL_FROM_EMAIL;
+    const { isGmailConfigured } = await loadProvider();
+    expect(isGmailConfigured()).toBe(false);
+  });
+
+  it("returns no damage recipients when neither recipient variable is set", async () => {
+    const { getDamageReportRecipient } = await loadProvider();
+    expect(getDamageReportRecipient()).toEqual([]);
+  });
+
+  it("prefers DAMAGE_REPORT_TO_EMAIL and still accepts DAMAGE_REPORT_RECIPIENT", async () => {
+    process.env.DAMAGE_REPORT_TO_EMAIL = "claims@example.com";
+    process.env.DAMAGE_REPORT_RECIPIENT = "ops@example.com";
+    const { getDamageReportRecipient } = await loadProvider();
+    expect(getDamageReportRecipient()).toEqual(["claims@example.com", "ops@example.com"]);
+  });
+
+  it("exchanges the refresh token then sends via Gmail API users.messages.send", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ access_token: "ya29.access", scope: "https://www.googleapis.com/auth/gmail.send" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "msg-123" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    const { sendEmail } = await loadProvider();
+    const result = await sendEmail({
+      to: ["claims@example.com"],
+      subject: "Damage Report — DDF14",
+      text: "Trailer DDF14 has recorded damage.",
+      html: "<p>Trailer DDF14 has recorded damage.</p>",
+      attachments: [
+        {
+          filename: "damage.jpg",
+          contentType: "image/jpeg",
+          content: new Uint8Array([1, 2, 3, 4]),
+        },
+      ],
+    });
+
+    expect(result.providerMessageId).toBe("msg-123");
+    expect(result.recipients).toEqual(["claims@example.com"]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const tokenCall = fetchMock.mock.calls[0];
+    expect(tokenCall[0]).toBe(TOKEN_URL);
+    expect(tokenCall[1]).toMatchObject({
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+    const tokenBody = new URLSearchParams(String(tokenCall[1].body));
+    expect(tokenBody.get("grant_type")).toBe("refresh_token");
+    expect(tokenBody.get("client_id")).toBe("test-client-id");
+    expect(tokenBody.get("refresh_token")).toBe("test-refresh-token");
+
+    const sendCall = fetchMock.mock.calls[1];
+    expect(sendCall[0]).toBe(SEND_URL);
+    expect(sendCall[1].headers.Authorization).toBe("Bearer ya29.access");
+    const sendPayload = JSON.parse(sendCall[1].body as string) as { raw: string };
+    const mime = decodeRawMime(sendPayload.raw);
+    expect(mime).toContain("From: Ferryspeed TrailerHub <sender@example.com>");
+    expect(mime).toContain("To: claims@example.com");
+    expect(mime).toContain("Subject: =?UTF-8?B?");
+    expect(mime).toContain("Content-Type: text/plain; charset=UTF-8");
+    expect(mime).toContain("Content-Type: text/html; charset=UTF-8");
+    expect(mime).toContain("Trailer DDF14 has recorded damage.");
+    expect(mime).toContain("Content-Transfer-Encoding: base64");
+    expect(mime).toContain("filename=\"damage.jpg\"");
+    expect(mime).not.toContain("test-refresh-token");
+    expect(mime).not.toContain("ya29.access");
+  });
+
+  it("treats invalid_grant as a configuration failure without exposing Google payload secrets", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "invalid_grant", error_description: "Token has been expired or revoked." }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const { sendEmail, EmailProviderError } = await loadProvider();
+    try {
+      await sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" });
+      throw new Error("expected sendEmail to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EmailProviderError);
+      expect((error as InstanceType<typeof EmailProviderError>).status).toBe(412);
+      expect((error as InstanceType<typeof EmailProviderError>).kind).toBe("configuration");
+      expectSafeError(error);
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expectSafeLogs();
+  });
+
+  it("treats invalid_client as a configuration failure", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "invalid_client" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const { sendEmail, EmailProviderError } = await loadProvider();
+    try {
+      await sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" });
+      throw new Error("expected sendEmail to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EmailProviderError);
+      expect((error as InstanceType<typeof EmailProviderError>).status).toBe(412);
+      expect((error as InstanceType<typeof EmailProviderError>).kind).toBe("configuration");
+      expect((error as InstanceType<typeof EmailProviderError>).message).toBe("Email delivery is not configured yet.");
+      expectSafeError(error);
+    }
+    expectSafeLogs();
+  });
+
+  it("returns a provider error when the token endpoint is unreachable", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("network down"));
+    const { sendEmail, EmailProviderError } = await loadProvider();
+    try {
+      await sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" });
+      throw new Error("expected sendEmail to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EmailProviderError);
+      expect((error as InstanceType<typeof EmailProviderError>).status).toBe(502);
+      expectSafeError(error);
+    }
+    expectSafeLogs();
+  });
+
+  it("returns a provider error when the token response is malformed", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("not-json", { status: 200, headers: { "Content-Type": "text/plain" } }));
+    const { sendEmail, EmailProviderError } = await loadProvider();
+    try {
+      await sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" });
+      throw new Error("expected sendEmail to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EmailProviderError);
+      expect((error as InstanceType<typeof EmailProviderError>).status).toBe(502);
+      expectSafeError(error);
+    }
+    expectSafeLogs();
+  });
+
+  it("returns a provider error when Gmail send rejects the message", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "ya29.access" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "forbidden" } }), { status: 403 }));
+
+    const { sendEmail, EmailProviderError } = await loadProvider();
+    try {
+      await sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" });
+      throw new Error("expected sendEmail to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EmailProviderError);
+      expect((error as InstanceType<typeof EmailProviderError>).status).toBe(502);
+      expectSafeError(error);
+    }
+    expectSafeLogs();
+  });
+
+  it("fails with a configuration error when Gmail env is missing", async () => {
+    delete process.env.GMAIL_REFRESH_TOKEN;
+    const { sendEmail, EmailProviderError } = await loadProvider();
+    try {
+      await sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" });
+      throw new Error("expected sendEmail to throw");
+    } catch (error) {
+      expect(error).toBeInstanceOf(EmailProviderError);
+      expect((error as InstanceType<typeof EmailProviderError>).status).toBe(412);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expectSafeError(error);
+    }
+  });
+});

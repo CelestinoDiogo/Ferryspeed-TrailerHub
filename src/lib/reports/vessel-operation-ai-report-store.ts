@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isGmailConfigured } from "@/lib/email/gmail-provider";
 import type { Database, Json } from "@/lib/database.types";
 import type {
   VesselOperationalReportData,
@@ -230,15 +231,7 @@ const getReportById = async (supabase: SupabaseClient<Database>, operationId: st
   return query.data as ReportSelectRow | null;
 };
 
-export const isEmailProviderConfigured = () => {
-  return Boolean(
-    process.env.GMAIL_CLIENT_ID &&
-      process.env.GMAIL_CLIENT_SECRET &&
-      process.env.GMAIL_REFRESH_TOKEN &&
-      process.env.GMAIL_FROM_EMAIL &&
-      process.env.GMAIL_FROM_NAME,
-  );
-};
+export const isEmailProviderConfigured = () => isGmailConfigured();
 
 export async function loadVesselReportDraftById(
   supabase: SupabaseClient<Database>,

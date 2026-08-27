@@ -15,6 +15,7 @@ Set these server-side variables for the AI Assistant and dashboard runtime:
 - `GMAIL_REFRESH_TOKEN`
 - `GMAIL_FROM_EMAIL`
 - `GMAIL_FROM_NAME`
+- `DAMAGE_REPORT_TO_EMAIL`
 
 Set these additional private server-side variables for automation scheduler execution:
 
@@ -45,6 +46,9 @@ For AI Vessel Report email delivery, configure Gmail API server-side only:
 - `GMAIL_CLIENT_SECRET`: OAuth client secret used to obtain Gmail access tokens.
 - `GMAIL_REFRESH_TOKEN`: Refresh token granted with `https://www.googleapis.com/auth/gmail.send` scope.
 - `GMAIL_FROM_EMAIL`: Fixed sender email address (expected: `diogofx.04@gmail.com`).
-- `GMAIL_FROM_NAME`: Fixed sender display name (expected: `Diogo Ferreira`).
+- `GMAIL_FROM_NAME`: Fixed sender display name.
+- `DAMAGE_REPORT_TO_EMAIL`: Default Damage Report recipient. Do not hardcode a real address in source.
 
 Do not prefix these variables with `NEXT_PUBLIC_`. They must never be exposed to client-side bundles.
+
+Server-side PDF generation is not currently available. Vessel Report email sends branded HTML using the existing report draft. Print/PDF remains browser print.

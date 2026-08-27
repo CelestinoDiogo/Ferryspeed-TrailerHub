@@ -815,6 +815,15 @@ export const canConfirmVesselTrailerReception = (
   return operation?.status !== "cancelled";
 };
 
+export const canStartVesselTrailerInspection = (trailer: VesselOperationalQueueInput) => {
+  if (isVesselTrailerInspectionComplete(trailer)) {
+    return false;
+  }
+
+  const stage = getVesselOperationalQueueStage(trailer);
+  return stage === "reception_pending" || stage === "inspection_pending";
+};
+
 export const getVesselReceptionDate = (value?: string | null) => {
   const sourceValue = value ?? new Date().toISOString();
   return sourceValue.split("T")[0] ?? new Date().toISOString().split("T")[0];

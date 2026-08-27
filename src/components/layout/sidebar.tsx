@@ -254,6 +254,9 @@ export function Sidebar({ onNavigate, mobile = false }: SidebarProps) {
           </button>
           <p className="text-sm font-semibold text-white">Ferryspeed</p>
           <p className="text-xs text-white/55">Enterprise Logistics Platform</p>
+          <div className="mt-3 border-t border-white/10 pt-3">
+            <p className="text-[11px] text-white/45">Developed by <span className="text-cyan-300/80">Diogo Ferreira</span></p>
+          </div>
         </div>
       </div>
     </aside>

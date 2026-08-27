@@ -34,7 +34,6 @@ import {
 import {
   evaluateTemperatureStatus,
   getAcceptedTemperatureRange,
-  getDefaultTemperatureToleranceSettings,
   getTemperatureStatusLabel,
   getTemperatureToleranceSettingsFromStorage,
   isTemperatureOutOfRange,
@@ -190,7 +189,7 @@ function VesselInspectionPageContent() {
   const [photos, setPhotos] = useState<PhotoView[]>([]);
   const [trailerNavigation, setTrailerNavigation] = useState<TrailerNavigationItem[]>([]);
   const [receptionConfirmedAt, setReceptionConfirmedAt] = useState<string | null>(null);
-  const [temperatureTolerance, setTemperatureTolerance] = useState<TemperatureToleranceSettings>(getDefaultTemperatureToleranceSettings);
+  const [temperatureTolerance, setTemperatureTolerance] = useState<TemperatureToleranceSettings>(getTemperatureToleranceSettingsFromStorage);
 
   const [overallCondition, setOverallCondition] = useState<OverallCondition>("good");
   const [frontTemperature, setFrontTemperature] = useState("");
@@ -216,6 +215,11 @@ function VesselInspectionPageContent() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [storageStatus, setStorageStatus] = useState<string | null>(null);
+  const [damageEmailStatus, setDamageEmailStatus] = useState<string | null>(null);
+  const [damageEmailWording, setDamageEmailWording] = useState("");
+  const [isSendingDamageEmail, setIsSendingDamageEmail] = useState(false);
+  const [isDraftingDamageEmail, setIsDraftingDamageEmail] = useState(false);
+  const [damageEmailAlreadySent, setDamageEmailAlreadySent] = useState(false);
   const isReadOnly = operation?.status === "completed" || operation?.status === "cancelled";
 
   useEffect(() => {
@@ -231,8 +235,6 @@ function VesselInspectionPageContent() {
   }, []);
 
   useEffect(() => {
-    setTemperatureTolerance(getTemperatureToleranceSettingsFromStorage());
-
     const onStorage = (event: StorageEvent) => {
       if (event.key === TEMPERATURE_TOLERANCE_STORAGE_KEY) {
         setTemperatureTolerance(getTemperatureToleranceSettingsFromStorage());
@@ -971,6 +973,90 @@ function VesselInspectionPageContent() {
     loadInspection,
   ]);
 
+  const requestDamageEmailApi = useCallback(
+    async (method: "GET" | "POST" | "PUT", body?: Record<string, unknown>) => {
+      const { data } = await supabase.auth.getSession();
+      const accessToken = data.session?.access_token;
+      if (!accessToken || !operationId || !vesselTrailerId) {
+        throw new Error("You must be signed in to send a damage email.");
+      }
+
+      const url =
+        method === "GET"
+          ? `/api/vessel-operations/${operationId}/damage-email?vesselTrailerId=${encodeURIComponent(vesselTrailerId)}`
+          : `/api/vessel-operations/${operationId}/damage-email`;
+
+      const response = await fetch(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; wording?: string; alreadySent?: boolean; lastSend?: { delivery_status?: string } | null };
+      if (!response.ok) {
+        const error = new Error(payload.error || "Damage email request failed.") as Error & { alreadySent?: boolean };
+        error.alreadySent = payload.alreadySent;
+        throw error;
+      }
+
+      return payload;
+    },
+    [operationId, vesselTrailerId],
+  );
+
+  useEffect(() => {
+    if (!operationId || !vesselTrailerId) {
+      return;
+    }
+
+    void requestDamageEmailApi("GET")
+      .then((payload) => {
+        setDamageEmailAlreadySent(payload.lastSend?.delivery_status === "sent");
+      })
+      .catch(() => undefined);
+  }, [operationId, requestDamageEmailApi, vesselTrailerId]);
+
+  const handleDraftDamageEmail = useCallback(async () => {
+    setIsDraftingDamageEmail(true);
+    setDamageEmailStatus(null);
+    try {
+      const payload = await requestDamageEmailApi("PUT", { vesselTrailerId });
+      setDamageEmailWording(payload.wording ?? "");
+      setDamageEmailStatus("Review the suggested wording before sending. Factual inspection fields were not changed.");
+    } catch (draftError) {
+      setDamageEmailStatus(draftError instanceof Error ? draftError.message : "AI wording is unavailable. Use the recorded notes.");
+    } finally {
+      setIsDraftingDamageEmail(false);
+    }
+  }, [requestDamageEmailApi, vesselTrailerId]);
+
+  const handleSendDamageEmail = useCallback(async () => {
+    setIsSendingDamageEmail(true);
+    setDamageEmailStatus(null);
+    try {
+      await requestDamageEmailApi("POST", {
+        vesselTrailerId,
+        wording: damageEmailWording.trim() || undefined,
+        resend: damageEmailAlreadySent,
+      });
+      setDamageEmailAlreadySent(true);
+      setDamageEmailStatus("Damage report email sent.");
+    } catch (sendError) {
+      const alreadySent = Boolean((sendError as Error & { alreadySent?: boolean }).alreadySent);
+      if (alreadySent) {
+        setDamageEmailAlreadySent(true);
+        setDamageEmailStatus("A damage email was already sent. Press SEND DAMAGE EMAIL again to resend.");
+      } else {
+        setDamageEmailStatus(sendError instanceof Error ? sendError.message : "The damage email could not be sent. Inspection data was not changed.");
+      }
+    } finally {
+      setIsSendingDamageEmail(false);
+    }
+  }, [damageEmailAlreadySent, damageEmailWording, requestDamageEmailApi, vesselTrailerId]);
+
   if (isLoading) {
     return (
       <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(34,211,238,0.16),_transparent_32%),linear-gradient(135deg,_#020617_0%,_#0f172a_55%,_#111827_100%)] px-4 py-6 text-slate-100 sm:px-6 lg:px-8">
@@ -1290,6 +1376,39 @@ function VesselInspectionPageContent() {
             {isSaving ? "Saving..." : isUploadingPhotos ? "Upload in Progress" : isReadOnly ? "Read Only" : hasExistingInspection ? "Update Inspection" : "Save Inspection"}
           </button>
         </section>
+
+        {damageChoice === "yes" ? (
+          <section className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-5 shadow-lg shadow-black/20">
+            <p className="text-sm font-semibold uppercase tracking-[0.3em] text-amber-200">Damage Email</p>
+            <p className="mt-2 text-sm text-amber-100">Send only after the damage record and photos are complete. This does not replace saving the inspection.</p>
+            <textarea
+              rows={4}
+              value={damageEmailWording}
+              onChange={(event) => setDamageEmailWording(event.target.value)}
+              className="mt-3 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none"
+              placeholder="Optional reviewed wording. Leave blank to send the recorded damage description."
+            />
+            {damageEmailStatus ? <p className="mt-2 text-sm text-amber-100">{damageEmailStatus}</p> : null}
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => void handleDraftDamageEmail()}
+                disabled={isDraftingDamageEmail || isSendingDamageEmail || isReadOnly}
+                className="rounded-2xl border border-white/10 bg-slate-800 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-60"
+              >
+                {isDraftingDamageEmail ? "Preparing wording..." : "Suggest Wording"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSendDamageEmail()}
+                disabled={isSendingDamageEmail || isReadOnly}
+                className="rounded-2xl bg-cyan-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-60"
+              >
+                {isSendingDamageEmail ? "Sending..." : damageEmailAlreadySent ? "Resend Damage Email" : "Send Damage Email"}
+              </button>
+            </div>
+          </section>
+        ) : null}
         </fieldset>
 
         {selectedPreview ? (

@@ -1,6 +1,7 @@
 import {
   canCancelVesselTrailer,
   canConfirmVesselTrailerReception,
+  canStartVesselTrailerInspection,
   canUndoVesselTrailerCancellation,
   compareTrailerNumber,
   formatVesselDateTime,
@@ -331,10 +332,7 @@ export function VesselTrailerList({
           const canConfirmReception = Boolean(onConfirmReception) && !isReadOnly && canConfirmVesselTrailerReception(trailer);
           const inspectionComplete = isVesselTrailerInspectionComplete(trailer);
           const canOpenTrailerCheck =
-            !isReadOnly &&
-            operationStatus === "confirmed" &&
-            !inspectionComplete &&
-            (queueStage === "inspection_pending" || queueStage === "reception_pending");
+            !isReadOnly && operationStatus === "confirmed" && canStartVesselTrailerInspection(trailer);
           const inspectionState = getVesselInspectionProgressState(trailer);
           const inspectionLabel = getVesselInspectionProgressLabel(inspectionState);
           const trailerCheckHref = trailer.vessel_operation_id
