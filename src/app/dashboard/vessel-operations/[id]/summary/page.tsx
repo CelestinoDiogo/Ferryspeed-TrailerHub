@@ -22,12 +22,12 @@ import type {
   VesselOperationAiReportResponse,
 } from "@/lib/reports/types";
 import { VesselOperationAiReportPreviewModal } from "@/components/reports/vessel-operation-ai-report-preview-modal";
+import { getSessionToken, SESSION_EXPIRED_MESSAGE } from "@/lib/voice/session";
 
 type SummaryFilter = "all" | "arrived" | "inspected" | "damage" | "temperature_alert" | "not_discharged" | "cancelled" | "no_show";
 type ReportLibraryStatusFilter = "all" | "draft" | "final" | "sent";
 type ReportLoadErrorKind = "auth" | "not_found" | "data" | "unknown";
 type AiReportErrorKind = "signed_out" | "not_found" | "invalid_request" | "configuration" | "database" | "provider" | "unknown";
-const AI_SESSION_RETRY_DELAY_MS = 250;
 
 type ReportComparisonDelta = {
   baseline: {
@@ -67,6 +67,31 @@ class AiReportRequestError extends Error {
     this.kind = kind;
   }
 }
+
+const isSignedOutMessage = (message: string) => {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("authentication is required") ||
+    lower.includes("auth session missing") ||
+    lower.includes("invalid authentication token") ||
+    lower.includes("session has expired") ||
+    lower.includes("signed out") ||
+    lower.includes("unable to refresh authentication session")
+  );
+};
+
+const resolveAiReportAccessToken = async () => {
+  try {
+    return await getSessionToken();
+  } catch (sessionError) {
+    const message = sessionError instanceof Error ? sessionError.message : SESSION_EXPIRED_MESSAGE;
+    throw new AiReportRequestError(
+      isSignedOutMessage(message) ? SESSION_EXPIRED_MESSAGE : message,
+      401,
+      "signed_out",
+    );
+  }
+};
 
 const FILTER_OPTIONS: Array<{ value: SummaryFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -154,14 +179,18 @@ const classifyReportLoadError = (error: unknown): { kind: ReportLoadErrorKind; u
 
 const classifyAiReportError = (error: unknown): { kind: AiReportErrorKind; message: string } => {
   if (error instanceof AiReportRequestError) {
+    if (error.kind === "signed_out" || isSignedOutMessage(error.message)) {
+      return { kind: "signed_out", message: SESSION_EXPIRED_MESSAGE };
+    }
+
     return { kind: error.kind, message: error.message };
   }
 
   const message = error instanceof Error ? error.message : "Unable to complete AI report request.";
   const lower = message.toLowerCase();
 
-  if (lower.includes("authentication is required")) {
-    return { kind: "signed_out", message: "Authentication is required." };
+  if (isSignedOutMessage(message)) {
+    return { kind: "signed_out", message: SESSION_EXPIRED_MESSAGE };
   }
 
   if (lower.includes("not found")) {
@@ -284,31 +313,7 @@ export default function VesselSummaryPage() {
       fallbackError: string;
     },
   ) => {
-    const getAccessToken = async () => {
-      const { data, error } = await supabase.auth.getSession();
-      if (error) {
-        throw new Error(error.message);
-      }
-
-      if (data.session?.access_token) {
-        return data.session.access_token;
-      }
-
-      await new Promise((resolve) => window.setTimeout(resolve, AI_SESSION_RETRY_DELAY_MS));
-
-      const retryResult = await supabase.auth.getSession();
-      if (retryResult.error) {
-        throw new Error(retryResult.error.message);
-      }
-
-      if (!retryResult.data.session?.access_token) {
-        throw new AiReportRequestError("You are signed out of AI report services. Refresh the page or sign in again.", 401, "signed_out");
-      }
-
-      return retryResult.data.session.access_token;
-    };
-
-    const accessToken = await getAccessToken();
+    const accessToken = await resolveAiReportAccessToken();
 
     const response = await fetch(`/api/vessel-operations/${operationId}/ai-report`, {
       method: input.method,
@@ -321,17 +326,19 @@ export default function VesselSummaryPage() {
 
     const payload = (await response.json()) as VesselOperationAiReportResponse & { error?: string };
     if (!response.ok) {
-      const message = payload.error || input.fallbackError;
+      const rawMessage = payload.error || input.fallbackError;
       let kind: AiReportErrorKind = "unknown";
+      let message = rawMessage;
 
-      if (response.status === 401) {
+      if (response.status === 401 || isSignedOutMessage(rawMessage)) {
         kind = "signed_out";
+        message = SESSION_EXPIRED_MESSAGE;
       } else if (response.status === 404) {
         kind = "not_found";
       } else if (response.status === 400) {
         kind = "invalid_request";
       } else {
-        const classified = classifyAiReportError(message);
+        const classified = classifyAiReportError(rawMessage);
         kind = classified.kind;
       }
 
@@ -341,28 +348,7 @@ export default function VesselSummaryPage() {
     return payload;
   }, [operationId]);
 
-  const getAccessTokenForReports = useCallback(async () => {
-    const { data, error: sessionError } = await supabase.auth.getSession();
-    if (sessionError) {
-      throw new Error(sessionError.message);
-    }
-
-    if (data.session?.access_token) {
-      return data.session.access_token;
-    }
-
-    await new Promise((resolve) => window.setTimeout(resolve, AI_SESSION_RETRY_DELAY_MS));
-    const retry = await supabase.auth.getSession();
-    if (retry.error) {
-      throw new Error(retry.error.message);
-    }
-
-    if (!retry.data.session?.access_token) {
-      throw new Error("Authentication is required to load historical reports.");
-    }
-
-    return retry.data.session.access_token;
-  }, []);
+  const getAccessTokenForReports = useCallback(async () => resolveAiReportAccessToken(), []);
 
   const loadReportLibrary = useCallback(async () => {
     if (!operationId || !reportData || reportData.operation.status !== "completed") {
@@ -544,6 +530,12 @@ export default function VesselSummaryPage() {
       );
     } catch (generateErr) {
       console.error("Unable to generate AI report:", generateErr);
+      const classified = classifyAiReportError(generateErr);
+      if (classified.kind === "signed_out") {
+        handleAiReportError(generateErr, SESSION_EXPIRED_MESSAGE);
+        return;
+      }
+
       const fallback = resolveFailedGenerateAiReportClientState(reportData);
       setAiReportDraft(fallback.reportDraft);
       setDraftHistory(fallback.draftHistory);
@@ -553,7 +545,7 @@ export default function VesselSummaryPage() {
     } finally {
       setIsAiReportGenerating(false);
     }
-  }, [getDraftSignature, hasUnsavedAiEdits, operationId, reportData, requestAiReport]);
+  }, [getDraftSignature, handleAiReportError, hasUnsavedAiEdits, operationId, reportData, requestAiReport]);
 
   const saveAiReportDraft = useCallback(async () => {
     if (!operationId || !aiReportDraft) {
@@ -688,15 +680,7 @@ export default function VesselSummaryPage() {
     setReportNotice(null);
 
     try {
-      const { data, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError) {
-        throw new AiReportRequestError(sessionError.message, 401, "signed_out");
-      }
-
-      const accessToken = data.session?.access_token;
-      if (!accessToken) {
-        throw new AiReportRequestError("You are signed out of AI report services. Refresh the page or sign in again.", 401, "signed_out");
-      }
+      const accessToken = await resolveAiReportAccessToken();
 
       let reportId = aiReportDraft.reportId;
       if (!reportId) {
@@ -751,7 +735,12 @@ export default function VesselSummaryPage() {
 
       const payload = (await response.json()) as VesselOperationAiReportResponse & { error?: string };
       if (!response.ok) {
-        throw new AiReportRequestError(payload.error || "The report could not be sent. Please try again.", response.status, response.status === 401 ? "signed_out" : "unknown");
+        const sendMessage = payload.error || "The report could not be sent. Please try again.";
+        throw new AiReportRequestError(
+          response.status === 401 || isSignedOutMessage(sendMessage) ? SESSION_EXPIRED_MESSAGE : sendMessage,
+          response.status,
+          response.status === 401 ? "signed_out" : "unknown",
+        );
       }
 
       if (!payload.reportDraft) {

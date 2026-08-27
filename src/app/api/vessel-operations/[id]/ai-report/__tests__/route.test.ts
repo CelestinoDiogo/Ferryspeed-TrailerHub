@@ -240,4 +240,40 @@ describe("POST /api/vessel-operations/[id]/ai-report generate fallback", () => {
     expect(payload.warning).toContain(AI_GENERATE_UNAVAILABLE_WARNING);
     expect(payload.warning).toContain(REPORT_HISTORY_UNAVAILABLE_WARNING);
   });
+
+  it("rejects unauthenticated generate requests before OpenAI is called", async () => {
+    requireAuthenticatedRouteUserMock.mockRejectedValue(
+      new SupabaseRouteAuthError("Invalid authentication token: Auth session missing!", 401),
+    );
+
+    const { POST } = await importRoute();
+    const response = await POST(makeRequest(), { params: Promise.resolve({ id: OPERATION_ID }) });
+    const payload = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(payload.error).toBe("Invalid authentication token: Auth session missing!");
+    expect(generateVesselOperationAiSectionsMock).not.toHaveBeenCalled();
+    expect(getVesselOperationReportMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects generate requests that are missing a Bearer token", async () => {
+    getRouteBearerTokenMock.mockImplementation(() => {
+      throw new SupabaseRouteAuthError("Missing Authorization header.", 401);
+    });
+
+    const { POST } = await importRoute();
+    const response = await POST(
+      new Request(`http://localhost/api/vessel-operations/${OPERATION_ID}/ai-report`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "generate" }),
+      }),
+      { params: Promise.resolve({ id: OPERATION_ID }) },
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(payload.error).toBe("Missing Authorization header.");
+    expect(generateVesselOperationAiSectionsMock).not.toHaveBeenCalled();
+  });
 });

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AI_GENERATE_UNAVAILABLE_WARNING } from "@/lib/reports/vessel-operation-ai-report-generate-fallback";
 import { buildDeterministicVesselOperationAiReportDraft } from "@/lib/reports/vessel-operation-ai-report-shared";
 import type { VesselOperationalReportData } from "@/lib/reports/types";
+import { SESSION_EXPIRED_MESSAGE } from "@/lib/voice/session";
 
 const mockLoadReport = vi.fn();
 
@@ -20,11 +21,20 @@ vi.mock("@/lib/reports/report-data", () => ({
   loadVesselOperationSummaryAndPrintReportData: (...args: unknown[]) => mockLoadReport(...args),
 }));
 
+const { getSessionTokenMock } = vi.hoisted(() => ({
+  getSessionTokenMock: vi.fn(async () => "test-token"),
+}));
+
+vi.mock("@/lib/voice/session", () => ({
+  getSessionToken: () => getSessionTokenMock(),
+  SESSION_EXPIRED_MESSAGE: "Your session has expired. Please sign in again.",
+}));
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     auth: {
       getSession: vi.fn(async () => ({
-        data: { session: { access_token: "test-token" } },
+        data: { session: { access_token: "stale-unused-token" } },
         error: null,
       })),
     },
@@ -155,6 +165,7 @@ afterEach(() => {
 describe("Generate AI Report client fallback", () => {
   beforeEach(() => {
     mockLoadReport.mockResolvedValue(makeCompletedReport());
+    getSessionTokenMock.mockResolvedValue("test-token");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
@@ -163,6 +174,134 @@ describe("Generate AI Report client fallback", () => {
     expect(summarySource).toContain("setIsAiReportPreviewOpen(true)");
     expect(summarySource).toContain("AI_GENERATE_UNAVAILABLE_WARNING");
     expect(summarySource).not.toContain("handleAiReportError(generateErr, \"Unable to generate AI report.\")");
+  });
+
+  it("reuses the shared getSessionToken helper for every AI report fetch", () => {
+    expect(summarySource).toContain("getSessionToken");
+    expect(summarySource).toContain("resolveAiReportAccessToken");
+    expect(summarySource).toContain('from "@/lib/voice/session"');
+    expect(summarySource).not.toContain("supabase.auth.getSession()");
+    expect(summarySource).not.toContain("AI_SESSION_RETRY_DELAY_MS");
+  });
+
+  it("sends Bearer authentication on Generate POST when a session token is available", async () => {
+    const report = makeCompletedReport();
+    const loadedDraft = buildDeterministicVesselOperationAiReportDraft(report);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/reports")) {
+        return new Response(JSON.stringify({ reportLibrary: [], comparisonLibrary: [] }), { status: 200 });
+      }
+
+      if ((init?.method ?? "GET") === "POST") {
+        return new Response(
+          JSON.stringify({
+            report: null,
+            reportData: report,
+            reportDraft: { ...loadedDraft, generationMode: "ai", usedFallback: false },
+            draftHistory: [],
+            emailProviderConfigured: false,
+            usedFallback: false,
+            message: "AI report generated successfully.",
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          report: null,
+          reportData: report,
+          reportDraft: loadedDraft,
+          draftHistory: [],
+          emailProviderConfigured: false,
+          usedFallback: true,
+          message: null,
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<VesselSummaryPage />);
+
+    const generateButton = await screen.findByRole("button", { name: "Generate AI Report" });
+    await userEvent.click(generateButton);
+
+    await waitFor(() => {
+      const generateCalls = fetchMock.mock.calls.filter((call) => {
+        return String(call[0]).includes("/ai-report") && call[1]?.method === "POST";
+      });
+      expect(generateCalls.length).toBeGreaterThan(0);
+      expect(generateCalls[0]?.[1]?.headers).toMatchObject({
+        Authorization: "Bearer test-token",
+      });
+    });
+
+    expect(getSessionTokenMock).toHaveBeenCalled();
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain("stale-unused-token");
+  });
+
+  it("handles a missing session without sending an unauthenticated AI report request", async () => {
+    getSessionTokenMock.mockRejectedValue(new Error(SESSION_EXPIRED_MESSAGE));
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
+      return new Response(JSON.stringify({ error: "should not be called" }), { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<VesselSummaryPage />);
+
+    const generateButton = await screen.findByRole("button", { name: "Generate AI Report" });
+    await userEvent.click(generateButton);
+
+    await waitFor(() => {
+      expect(screen.getAllByText(SESSION_EXPIRED_MESSAGE).length).toBeGreaterThan(0);
+    });
+
+    const aiReportCalls = fetchMock.mock.calls.filter((call) => String(call[0]).includes("/ai-report"));
+    expect(aiReportCalls).toEqual([]);
+    expect(screen.queryByText(/Auth session missing/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Invalid authentication token/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Preview Report" })).not.toBeInTheDocument();
+  });
+
+  it("reaches the AI report API with a valid session on GET load and Generate POST", async () => {
+    const report = makeCompletedReport();
+    const loadedDraft = buildDeterministicVesselOperationAiReportDraft(report);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/reports") && !url.includes("/ai-report")) {
+        return new Response(JSON.stringify({ reportLibrary: [], comparisonLibrary: [] }), { status: 200 });
+      }
+
+      return new Response(
+        JSON.stringify({
+          report: null,
+          reportData: report,
+          reportDraft: loadedDraft,
+          draftHistory: [],
+          emailProviderConfigured: false,
+          usedFallback: true,
+          message: null,
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<VesselSummaryPage />);
+    const generateButton = await screen.findByRole("button", { name: "Generate AI Report" });
+    await userEvent.click(generateButton);
+
+    await waitFor(() => {
+      const aiCalls = fetchMock.mock.calls.filter((call) => String(call[0]).includes("/ai-report"));
+      expect(aiCalls.length).toBeGreaterThanOrEqual(2);
+      for (const call of aiCalls) {
+        expect(call[1]?.headers).toMatchObject({
+          Authorization: "Bearer test-token",
+        });
+      }
+    });
   });
 
   it("shows a deterministic report preview and warning when Generate POST fails", async () => {
