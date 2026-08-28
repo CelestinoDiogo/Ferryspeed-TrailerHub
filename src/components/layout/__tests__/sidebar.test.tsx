@@ -61,6 +61,7 @@ describe("Sidebar", () => {
     expect(screen.getByRole("button", { name: /History & Reports/i })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("link", { name: "Reports Hub" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Export Operations" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Trailer Requests" })).toHaveAttribute("href", "/dashboard/trailer-requests");
     expect(screen.getByRole("link", { name: "Deliveries" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Collections" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Departures" })).toBeInTheDocument();
@@ -97,6 +98,7 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("link", { name: /^Dashboard$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Master Mobile/i })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Driver Mobile/i })).toHaveAttribute("href", "/dashboard/driver");
+    expect(screen.queryByRole("link", { name: "Trailer Requests" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Driver Communications/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /History & Reports/i })).not.toBeInTheDocument();
   });

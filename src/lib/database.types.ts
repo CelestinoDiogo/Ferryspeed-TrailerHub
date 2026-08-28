@@ -454,9 +454,33 @@ export type Database = {
           updated_at: string | null;
           escort_needed: boolean;
           delivered_with_escort: boolean;
+          request_line_id: string | null;
         };
         Insert: Partial<Database["public"]["Tables"]["export_allocations"]["Row"]>;
         Update: Partial<Database["public"]["Tables"]["export_allocations"]["Row"]>;
+        Relationships: [];
+      };
+      trailer_request_lines: {
+        Row: {
+          id: string;
+          customer: string;
+          week_commencing: string;
+          collection_date: string;
+          collection_address: string;
+          load_type: string;
+          requested_trailer_type: string;
+          priority: string;
+          booking_reference: string | null;
+          expected_return_at: string | null;
+          notes: string | null;
+          status: string;
+          export_allocation_id: string | null;
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["trailer_request_lines"]["Row"]>;
+        Update: Partial<Database["public"]["Tables"]["trailer_request_lines"]["Row"]>;
         Relationships: [];
       };
       compound_stock_checks: {
@@ -925,6 +949,62 @@ export type Database = {
       mark_driver_operational_instruction_read: {
         Args: { p_instruction_id: string };
         Returns: Database["public"]["Tables"]["driver_operational_instructions"]["Row"];
+      };
+      is_trailer_assignable_on_trailer_request_board: {
+        Args: { p_trailer_id: string };
+        Returns: boolean;
+      };
+      create_trailer_request_lines: {
+        Args: {
+          p_customer: string;
+          p_week_commencing: string;
+          p_collection_date: string;
+          p_collection_address: string;
+          p_load_type: string;
+          p_requested_trailer_type: string;
+          p_priority: string;
+          p_quantity: number;
+          p_booking_reference?: string | null;
+          p_expected_return_at?: string | null;
+          p_notes?: string | null;
+          p_created_by?: string | null;
+        };
+        Returns: Database["public"]["Tables"]["trailer_request_lines"]["Row"][];
+      };
+      allocate_trailer_request_line: {
+        Args: {
+          p_request_line_id: string;
+          p_trailer_id: string;
+          p_performed_by?: string | null;
+        };
+        Returns: {
+          request_line_id: string;
+          export_allocation_id: string;
+          trailer_id: string;
+          trailer_number: string | null;
+          request_status: string;
+        }[];
+      };
+      unassign_trailer_request_line: {
+        Args: {
+          p_request_line_id: string;
+          p_performed_by?: string | null;
+        };
+        Returns: {
+          request_line_id: string;
+          request_status: string;
+          cancelled_allocation_id: string;
+        }[];
+      };
+      cancel_trailer_request_line: {
+        Args: {
+          p_request_line_id: string;
+          p_performed_by?: string | null;
+        };
+        Returns: {
+          request_line_id: string;
+          request_status: string;
+        }[];
       };
     };
     Enums: Record<string, never>;

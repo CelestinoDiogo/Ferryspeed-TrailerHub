@@ -68,6 +68,7 @@ const groupedItems: MenuGroup[] = [
       { label: "Driver Communications", href: "/dashboard/driver-communications", icon: Truck, moduleKey: "dashboard", managerOnly: true },
       { label: "Arrivals", href: "/dashboard/search?filter=arrivals_today", icon: MapPin, moduleKey: "arrivals" },
       { label: "Export Operations", href: "/dashboard/export-operations", icon: Upload, moduleKey: "export_operations" },
+      { label: "Trailer Requests", href: "/dashboard/trailer-requests", icon: ClipboardList, moduleKey: "export_operations" },
       { label: "Deliveries", href: "/dashboard/deliveries", icon: Truck, moduleKey: "arrivals" },
       { label: "Collections", href: "/dashboard/collections", icon: ClipboardList, moduleKey: "dashboard" },
       { label: "Departures", href: "/dashboard/departure", icon: LogOut, moduleKey: "departures" },
