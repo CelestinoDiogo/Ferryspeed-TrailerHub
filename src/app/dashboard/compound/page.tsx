@@ -33,6 +33,16 @@ import {
   type CompoundPositionSnapshot,
 } from "@/lib/compound-yard";
 import { getTrailerOwnershipBadgeLabel, getTrailerOwnershipType, type TrailerOwnershipType } from "@/lib/trailer-ownership";
+import {
+  COMPOUND_LOADED_BADGE_LABEL,
+  compoundCriticalBadgeClassNames,
+  compoundLoadedBadgeClassNames,
+  compoundLoadedCardClassNames,
+  getCompoundSafetyCriticalLabel,
+  isTrailerLoadStatusLoaded,
+  resolveCompoundOccupiedVisualPriority,
+  shouldApplyCompoundLoadedHighlight,
+} from "@/lib/compound-loaded-visual";
 import { loadCompoundReportData } from "@/lib/reports/report-data";
 import { useOperationalRealtime } from "@/lib/realtime/operational-realtime";
 import { createTrailerActivity } from "@/lib/trailer-activity";
@@ -301,9 +311,26 @@ const getPositionColours = (position: PositionState): CardColours => {
     };
   }
 
+  const visualInput = {
+    loadStatus: position.trailer.load_status,
+    operationalStatus: position.trailer.operational_status,
+    readiness: position.readiness,
+    bookingStatus: position.booking?.status,
+  };
+
+  // Loaded + safety/problem: keep rose so Loaded blue cannot hide the warning.
+  if (isTrailerLoadStatusLoaded(position.trailer.load_status) && resolveCompoundOccupiedVisualPriority(visualInput) === "critical") {
+    return {
+      border: "border-rose-500/50",
+      bg: "bg-rose-500/10",
+      headerText: "text-rose-300",
+      badge: "bg-rose-500/20 text-rose-200",
+    };
+  }
+
   const bookingStatus = position.booking?.status;
 
-  // Blue: on delivery
+  // Subtle blue: on delivery (operational). Stronger Loaded blue is applied later.
   if (bookingStatus === "on_delivery") {
     return {
       border: "border-blue-500/50",
@@ -340,6 +367,9 @@ const getPositionColours = (position: PositionState): CardColours => {
         badge: "bg-amber-500/20 text-amber-200",
       };
     case "ready":
+      if (shouldApplyCompoundLoadedHighlight(visualInput)) {
+        return { ...compoundLoadedCardClassNames.desktop };
+      }
       return {
         border: "border-emerald-500/50",
         bg: "bg-emerald-500/10",
@@ -347,6 +377,9 @@ const getPositionColours = (position: PositionState): CardColours => {
         badge: "bg-emerald-500/20 text-emerald-200",
       };
     default:
+      if (shouldApplyCompoundLoadedHighlight(visualInput)) {
+        return { ...compoundLoadedCardClassNames.desktop };
+      }
       // Occupied but no booking
       return {
         border: "border-slate-500/50",
@@ -1362,10 +1395,24 @@ export default function CompoundPage() {
               {filteredPositions.map((state) => {
                 const colours = getPositionColours(state);
                 const isSelected = selectedPosition === state.position;
+                const loadedHighlight = Boolean(
+                  state.trailer &&
+                    shouldApplyCompoundLoadedHighlight({
+                      loadStatus: state.trailer.load_status,
+                      operationalStatus: state.trailer.operational_status,
+                      readiness: state.readiness,
+                      bookingStatus: state.booking?.status,
+                    }),
+                );
+                const safetyLabel = state.trailer
+                  ? getCompoundSafetyCriticalLabel(state.trailer.operational_status)
+                  : null;
+                const showLoadedBadge = Boolean(state.trailer && isTrailerLoadStatusLoaded(state.trailer.load_status));
 
                 return (
                   <article
                     key={state.position}
+                    data-compound-loaded={loadedHighlight ? "true" : "false"}
                     draggable={Boolean(state.trailer)}
                     onDragStart={() => {
                       if (state.trailer) {
@@ -1435,10 +1482,18 @@ export default function CompoundPage() {
                           <p className="truncate text-xs text-slate-400">{state.trailer.customer}</p>
                         ) : null}
 
-                        {/* Load Status */}
-                        <p className="text-[10px] uppercase tracking-wider text-slate-500">
-                          {state.trailer.load_status ?? "Unknown"}
-                        </p>
+                        {showLoadedBadge ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className={compoundLoadedBadgeClassNames.desktop}>{COMPOUND_LOADED_BADGE_LABEL}</span>
+                            {safetyLabel ? (
+                              <span className={compoundCriticalBadgeClassNames.desktop}>{safetyLabel}</span>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                            {state.trailer.load_status ?? "Unknown"}
+                          </p>
+                        )}
 
                         <p className="text-[10px] uppercase tracking-wider text-cyan-300">
                           {getTrailerOwnershipBadgeLabel(resolveOwnershipType(state.trailer))}

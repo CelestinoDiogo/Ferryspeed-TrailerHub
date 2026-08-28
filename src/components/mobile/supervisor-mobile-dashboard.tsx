@@ -42,6 +42,16 @@ import {
 } from "@/lib/trailer-job-eligibility";
 import { saveVesselInspectionPhoto } from "@/lib/vessel-inspection-photos";
 import {
+  COMPOUND_LOADED_BADGE_LABEL,
+  compoundCriticalBadgeClassNames,
+  compoundCriticalCardClassNames,
+  compoundLoadedBadgeClassNames,
+  compoundLoadedCardClassNames,
+  getCompoundSafetyCriticalLabel,
+  isTrailerLoadStatusLoaded,
+  shouldApplyCompoundLoadedHighlight,
+} from "@/lib/compound-loaded-visual";
+import {
   compareTrailerNumber,
   isArrivedVesselArrivalStatus,
   isPendingVesselArrivalStatus,
@@ -1726,10 +1736,30 @@ export function SupervisorMobileDashboard() {
                     {compoundRows.length === 0 ? <p className="text-sm text-slate-500">No compound trailers match this filter.</p> : null}
                     {compoundRows.map((row) => {
                       const reservationLabel = getTrailerJobReservationLabel(row);
+                      const loaded = isTrailerLoadStatusLoaded(row.load_status);
+                      const criticalLabel = getCompoundSafetyCriticalLabel(row.operational_status);
+                      const loadedHighlight = shouldApplyCompoundLoadedHighlight({
+                        loadStatus: row.load_status,
+                        operationalStatus: row.operational_status,
+                      });
+                      const cardToneClass = loadedHighlight
+                        ? compoundLoadedCardClassNames.mobile
+                        : loaded && criticalLabel
+                          ? compoundCriticalCardClassNames.mobile
+                          : "border-slate-200 bg-white";
 
                       return (
-                      <article key={row.id} className="rounded-2xl border border-slate-200 bg-white p-3">
-                        <p className="text-lg font-semibold text-slate-900">{row.trailer_number ?? "-"}</p>
+                      <article
+                        key={row.id}
+                        data-compound-loaded={loadedHighlight ? "true" : "false"}
+                        className={`rounded-2xl border p-3 ${cardToneClass}`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-lg font-semibold text-slate-900">{row.trailer_number ?? "-"}</p>
+                          {loaded ? (
+                            <span className={compoundLoadedBadgeClassNames.mobile}>{COMPOUND_LOADED_BADGE_LABEL}</span>
+                          ) : null}
+                        </div>
                         <p className="text-xs text-slate-600">{row.customer ?? "-"}</p>
                         <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
                           <InfoPill label="Position" value={row.compound_position ?? "-"} />
@@ -1737,6 +1767,11 @@ export function SupervisorMobileDashboard() {
                           <InfoPill label="Status" value={row.operational_status ?? "-"} />
                           <InfoPill label="Area" value="Compound" />
                         </div>
+                        {loaded && criticalLabel ? (
+                          <div className="mt-2">
+                            <span className={compoundCriticalBadgeClassNames.mobile}>{criticalLabel}</span>
+                          </div>
+                        ) : null}
                         {reservationLabel ? (
                           <div className="mt-2">
                             <Badge tone="warn" text={reservationLabel} />

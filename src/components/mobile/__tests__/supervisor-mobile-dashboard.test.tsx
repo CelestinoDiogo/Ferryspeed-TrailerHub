@@ -1041,6 +1041,46 @@ describe("SupervisorMobileDashboard", () => {
     expect(within(exportCard).getByText("Reserved - Export")).toBeInTheDocument();
   });
 
+  it("highlights Loaded Compound trailers in blue with a LOADED badge", async () => {
+    render(<SupervisorMobileDashboard />);
+    const user = userEvent.setup();
+    const compoundButtons = await screen.findAllByRole("button", { name: "Compound" });
+    await user.click(compoundButtons[compoundButtons.length - 1]);
+
+    const loadedCard = getTrailerCard("FS1002");
+    expect(loadedCard).toHaveAttribute("data-compound-loaded", "true");
+    expect(loadedCard.className).toContain("bg-blue-50");
+    expect(within(loadedCard).getByText("LOADED")).toBeInTheDocument();
+    expect(within(loadedCard).getByText("Bravo Freight")).toBeInTheDocument();
+
+    const emptyCard = getTrailerCard("FS1001");
+    expect(emptyCard).toHaveAttribute("data-compound-loaded", "false");
+    expect(emptyCard.className).not.toContain("bg-blue-50");
+    expect(within(emptyCard).queryByText("LOADED")).not.toBeInTheDocument();
+  });
+
+  it("keeps Maintenance visible on a Loaded Master Mobile Compound card", async () => {
+    const base = buildBaseData();
+    tableData = {
+      ...base,
+      trailers: base.trailers.map((row) =>
+        row.id === "trailer-2" ? { ...row, operational_status: "Maintenance" } : row,
+      ),
+    };
+
+    render(<SupervisorMobileDashboard />);
+    const user = userEvent.setup();
+    const compoundButtons = await screen.findAllByRole("button", { name: "Compound" });
+    await user.click(compoundButtons[compoundButtons.length - 1]);
+
+    const maintenanceCard = getTrailerCard("FS1002");
+    expect(maintenanceCard).toHaveAttribute("data-compound-loaded", "false");
+    expect(maintenanceCard.className).toContain("bg-rose-50");
+    expect(maintenanceCard.className).not.toContain("bg-blue-50");
+    expect(within(maintenanceCard).getByText("LOADED")).toBeInTheDocument();
+    expect(within(maintenanceCard).getAllByText("Maintenance").length).toBeGreaterThan(0);
+  });
+
   it("blocks Confirm Departure for delivery-reserved trailers and keeps export-linked trailers eligible", async () => {
     tableData = {
       ...buildBaseData(),

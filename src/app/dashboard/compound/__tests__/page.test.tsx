@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockLoadCompoundReportData = vi.fn();
@@ -102,6 +102,130 @@ beforeEach(() => {
     ],
     bookingsData: [],
     exportAllocationsData: [],
+  });
+});
+
+describe("Compound Loaded visual treatment", () => {
+  beforeEach(() => {
+    mockLoadCompoundReportData.mockResolvedValue({
+      trailersData: [
+        {
+          id: "t-loaded",
+          trailer_number: "PFC123",
+          load_status: "Loaded",
+          operational_status: "In Compound",
+          customer: "STATES",
+          consignee: null,
+          container_number: null,
+          compound_position: "P12",
+          departure_date: null,
+          is_local: false,
+          trailer_source: "company",
+          external_company: null,
+        },
+        {
+          id: "t-empty",
+          trailer_number: "PRO100",
+          load_status: "Empty",
+          operational_status: "In Compound",
+          customer: null,
+          consignee: null,
+          container_number: null,
+          compound_position: "P01",
+          departure_date: null,
+          is_local: false,
+          trailer_source: "company",
+          external_company: null,
+        },
+        {
+          id: "t-loaded-maintenance",
+          trailer_number: "FS9001",
+          load_status: "Loaded",
+          operational_status: "Maintenance",
+          customer: "Customer C",
+          consignee: null,
+          container_number: null,
+          compound_position: "P20",
+          departure_date: null,
+          is_local: false,
+          trailer_source: "company",
+          external_company: null,
+        },
+        {
+          id: "t-off-compound",
+          trailer_number: "PTT108",
+          load_status: "Empty",
+          operational_status: "Delivered Empty",
+          customer: null,
+          consignee: null,
+          container_number: null,
+          compound_position: "P50",
+          departure_date: null,
+          is_local: false,
+          trailer_source: "company",
+          external_company: null,
+        },
+      ],
+      bookingsData: [],
+      exportAllocationsData: [
+        {
+          trailer_id: "t-off-compound",
+          status: "delivered_empty",
+          updated_at: "2026-08-28T10:00:00.000Z",
+        },
+      ],
+    });
+  });
+
+  const getBayCard = async (trailerNumber: string) => {
+    await screen.findAllByText(trailerNumber);
+    const card = screen
+      .getAllByText(trailerNumber)
+      .map((node) => node.closest("article"))
+      .find((article): article is HTMLElement => article instanceof HTMLElement && article.hasAttribute("data-compound-loaded"));
+    expect(card).toBeDefined();
+    return card as HTMLElement;
+  };
+
+  it("gives a Loaded Compound trailer the Loaded highlight and LOADED badge", async () => {
+    render(<CompoundPage />);
+
+    const loadedCard = await getBayCard("PFC123");
+    expect(loadedCard).toHaveAttribute("data-compound-loaded", "true");
+    expect(loadedCard.className).toContain("bg-blue-600/25");
+    expect(loadedCard.className).toContain("border-blue-400/80");
+    expect(within(loadedCard).getByText("LOADED")).toBeInTheDocument();
+    expect(within(loadedCard).getByText("STATES")).toBeInTheDocument();
+    expect(within(loadedCard).getByText("P12")).toBeInTheDocument();
+  });
+
+  it("does not give Empty trailers Loaded styling or a LOADED badge", async () => {
+    render(<CompoundPage />);
+
+    const emptyCard = await getBayCard("PRO100");
+    expect(emptyCard).toHaveAttribute("data-compound-loaded", "false");
+    expect(emptyCard.className).not.toContain("bg-blue-600/25");
+    expect(within(emptyCard).queryByText("LOADED")).not.toBeInTheDocument();
+    expect(within(emptyCard).getByText("Empty")).toBeInTheDocument();
+  });
+
+  it("keeps Maintenance/problem indication visible on a Loaded trailer", async () => {
+    render(<CompoundPage />);
+
+    const maintenanceCard = await getBayCard("FS9001");
+    expect(maintenanceCard).toHaveAttribute("data-compound-loaded", "false");
+    expect(maintenanceCard.className).toContain("bg-rose-500/10");
+    expect(maintenanceCard.className).not.toContain("bg-blue-600/25");
+    expect(within(maintenanceCard).getByText("LOADED")).toBeInTheDocument();
+    expect(within(maintenanceCard).getByText("Maintenance")).toBeInTheDocument();
+  });
+
+  it("keeps canonical Compound filtering unchanged", async () => {
+    render(<CompoundPage />);
+
+    expect((await screen.findAllByText("PFC123")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("PRO100").length).toBeGreaterThan(0);
+    expect(screen.queryByText("PTT108")).not.toBeInTheDocument();
   });
 });
 

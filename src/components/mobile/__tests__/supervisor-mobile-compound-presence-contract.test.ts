@@ -25,6 +25,15 @@ describe("Master Mobile Compound presence contract", () => {
     expect(desktopDashboardSource).toContain("isTrailerPresentInCompoundInventory");
   });
 
+  it("uses the same Loaded visual helper as desktop Compound", () => {
+    expect(mobileSource).toContain("shouldApplyCompoundLoadedHighlight");
+    expect(mobileSource).toContain("COMPOUND_LOADED_BADGE_LABEL");
+    expect(desktopCompoundSource).toContain("shouldApplyCompoundLoadedHighlight");
+    expect(desktopCompoundSource).toContain("COMPOUND_LOADED_BADGE_LABEL");
+    expect(mobileSource).toContain("@/lib/compound-loaded-visual");
+    expect(desktopCompoundSource).toContain("@/lib/compound-loaded-visual");
+  });
+
   it("matches Desktop Compound: leftover Delivered Empty bays are absent, completed-with-bay remains present", () => {
     const present = {
       id: "present",
