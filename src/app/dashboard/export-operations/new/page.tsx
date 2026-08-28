@@ -8,7 +8,7 @@ import { createTrailerActivity } from "@/lib/trailer-activity";
 import {
   COMPOUND_REFRESH_STORAGE_KEY,
   EXPORT_ACTIVE_STATUS_QUERY_VALUES,
-  isTrailerAvailableForExportAllocation,
+  isTrailerAvailableForNewExportAllocation,
   type ExportAllocationPriority,
   type ExportAllocationStatus,
 } from "@/lib/export-allocation";
@@ -16,7 +16,6 @@ import {
   DELIVERY_BOOKING_RELEASE_STATUS_QUERY,
   getTrailerIdsReservedByActiveDeliveryBookings,
 } from "@/lib/delivery-booking-availability";
-import { isTrailerEligibleForNewExportJob } from "@/lib/trailer-job-eligibility";
 import { DEFAULT_ESCORT_NEEDED } from "@/lib/operations/escort-flags";
 import { EscortYesNoField } from "@/components/operations/escort-flag-controls";
 
@@ -90,10 +89,9 @@ export default function NewExportAllocationPage() {
   const availableTrailers = useMemo(() => {
     return trailers
       .filter((trailer) =>
-        isTrailerAvailableForExportAllocation(trailer, activeAllocationTrailerIds.has(trailer.id))
-        && isTrailerEligibleForNewExportJob({
+        isTrailerAvailableForNewExportAllocation(trailer, {
+          hasActiveAllocation: activeAllocationTrailerIds.has(trailer.id),
           hasActiveDelivery: activeDeliveryTrailerIds.has(trailer.id),
-          activeExportStatus: null,
         }),
       )
       .sort((a, b) => (a.trailer_number ?? "").localeCompare(b.trailer_number ?? ""));
@@ -199,12 +197,10 @@ export default function NewExportAllocationPage() {
     const hasActiveAllocation = (allocationsData ?? []).length > 0;
     const trailer = trailerData as TrailerOption;
 
-    const isAvailable = isTrailerAvailableForExportAllocation(trailer, hasActiveAllocation)
-      && normalizeLoadStatus(trailer.load_status) === "empty"
-      && isTrailerEligibleForNewExportJob({
-        hasActiveDelivery: getTrailerIdsReservedByActiveDeliveryBookings(deliveryData ?? []).has(trailerId),
-        activeExportStatus: null,
-      });
+    const isAvailable = isTrailerAvailableForNewExportAllocation(trailer, {
+      hasActiveAllocation,
+      hasActiveDelivery: getTrailerIdsReservedByActiveDeliveryBookings(deliveryData ?? []).has(trailerId),
+    });
 
     return isAvailable ? trailer : null;
   };

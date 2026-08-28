@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/database.types";
 import { supabase } from "@/lib/supabase";
-import { normalizeExportAllocationRecord, type ExportAllocationRecord, type ExportAllocationStatus } from "@/lib/export-allocation";
+import { normalizeExportAllocationRecord, type ExportAllocationRecord, type ExportAllocationStatus, buildActiveExportStatusByTrailerId, isTrailerPresentInCompoundInventory } from "@/lib/export-allocation";
 import { isCancelledStockCheckStatus, normalizeTrailerNumber } from "@/lib/compound-stock-check";
 
 export type OperationalAlertRow = Database["public"]["Tables"]["operational_alerts"]["Row"];
@@ -1401,10 +1401,10 @@ const buildTargetAlerts = (
   const candidates: AlertCandidate[] = [];
   const movementMap = buildMovementActivityMap(data.trailerMovementActivity);
 
-  const compoundTrailers = data.trailers.filter((trailer) => {
-    const active = !trailer.departure_date || trailer.departure_date.trim() === "";
-    return active && trailer.is_local !== true && Boolean(trailer.compound_position?.trim());
-  });
+  const exportStatusByTrailerId = buildActiveExportStatusByTrailerId(data.exportAllocations);
+  const compoundTrailers = data.trailers.filter((trailer) =>
+    isTrailerPresentInCompoundInventory(trailer, exportStatusByTrailerId.get(trailer.id)),
+  );
 
   for (const trailer of compoundTrailers) {
     const activityRows = getTrailerActivityCandidates(trailer, movementMap);

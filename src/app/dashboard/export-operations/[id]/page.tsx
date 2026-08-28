@@ -29,7 +29,7 @@ import {
   getExportAllocationStatusLabel,
   getNextExportAllocationStatus,
   isExportAllocationOverdue,
-  isTrailerAvailableForExportAllocation,
+  isTrailerAvailableForNewExportAllocation,
   normalizeExportAllocationRecord,
   UNASSIGNED_EXPORT_TRAILER_LABEL,
   type ExportAllocationPriority,
@@ -41,7 +41,6 @@ import {
   DELIVERY_BOOKING_RELEASE_STATUS_QUERY,
   getTrailerIdsReservedByActiveDeliveryBookings,
 } from "@/lib/delivery-booking-availability";
-import { isTrailerEligibleForNewExportJob } from "@/lib/trailer-job-eligibility";
 import { getSessionToken } from "@/lib/voice/session";
 import { normalizeEscortFlag, shouldShowEscortBadge } from "@/lib/operations/escort-flags";
 import { EscortBadge, EscortYesNoField } from "@/components/operations/escort-flag-controls";
@@ -268,13 +267,10 @@ function ExportAllocationDetailsContent() {
       const trailers = (trailerData ?? []) as TrailerOption[];
       const filtered = trailers
         .filter((trailer) => trailer.id === currentTrailerId
-          || (
-            isTrailerAvailableForExportAllocation(trailer, activeTrailerIds.has(trailer.id))
-            && isTrailerEligibleForNewExportJob({
-              hasActiveDelivery: reservedByDelivery.has(trailer.id),
-              activeExportStatus: null,
-            })
-          ))
+          || isTrailerAvailableForNewExportAllocation(trailer, {
+            hasActiveAllocation: activeTrailerIds.has(trailer.id),
+            hasActiveDelivery: reservedByDelivery.has(trailer.id),
+          }))
         .sort((a, b) => (a.trailer_number ?? "").localeCompare(b.trailer_number ?? ""));
 
       setAvailableTrailers(filtered);

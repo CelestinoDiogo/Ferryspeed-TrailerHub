@@ -45,4 +45,16 @@ describe("search filter=compound canonical presence", () => {
       }),
     ).toBe(true);
   });
+
+  it("does not treat a completed historical allocation as physical absence", () => {
+    expect(
+      match({
+        id: "returned-completed",
+        is_local: false,
+        compound_position: "P01",
+        departure_date: null,
+        active_export_allocation: { status: "completed" },
+      }),
+    ).toBe(true);
+  });
 });

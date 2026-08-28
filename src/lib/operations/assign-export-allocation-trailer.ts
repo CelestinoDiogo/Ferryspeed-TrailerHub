@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import {
   EXPORT_ACTIVE_STATUS_QUERY_VALUES,
-  isTrailerAvailableForExportAllocation,
+  isTrailerAvailableForNewExportAllocation,
   UNASSIGNED_EXPORT_TRAILER_LABEL,
 } from "@/lib/export-allocation";
 import {
@@ -11,7 +11,6 @@ import {
 } from "@/lib/delivery-booking-availability";
 import { createTrailerActivity } from "@/lib/trailer-activity";
 import {
-  isTrailerEligibleForNewExportJob,
   TRAILER_ACTIVE_EXPORT_ALLOCATION_CODE,
   TRAILER_ACTIVE_EXPORT_ALLOCATION_MESSAGE,
   TRAILER_RESERVED_FOR_DELIVERY_CODE,
@@ -119,13 +118,7 @@ export async function assignExportAllocationTrailer(input: {
     throw new TrailerJobConflictError(TRAILER_ACTIVE_EXPORT_ALLOCATION_CODE, TRAILER_ACTIVE_EXPORT_ALLOCATION_MESSAGE);
   }
 
-  if (
-    !isTrailerAvailableForExportAllocation(trailerData, false)
-    || !isTrailerEligibleForNewExportJob({
-      hasActiveDelivery: false,
-      activeExportStatus: null,
-    })
-  ) {
+  if (!isTrailerAvailableForNewExportAllocation(trailerData, { hasActiveAllocation: false, hasActiveDelivery: false })) {
     throw new Error("This trailer is no longer available for allocation.");
   }
 

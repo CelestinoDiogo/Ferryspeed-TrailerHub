@@ -345,7 +345,7 @@ const trailerConflictReason = (trailer: ExportAllocationImportCandidate) => {
     return TRAILER_ACTIVE_EXPORT_ALLOCATION_MESSAGE;
   }
 
-  if (!isTrailerAvailableForExportAllocation(trailer, false)) {
+  if (!isTrailerAvailableForExportAllocation(trailer, false, trailer.activeExportStatus)) {
     return "This trailer is not available for a new export allocation.";
   }
 

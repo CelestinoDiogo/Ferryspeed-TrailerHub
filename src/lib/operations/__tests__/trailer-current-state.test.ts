@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import { isTrailerPresentInCompoundInventory } from "@/lib/export-allocation";
 import {
   AWAITING_POSITION_OPERATIONAL_STATUS,
+  COLLECTED_LOADED_OPERATIONAL_STATUS,
   DEPARTED_OPERATIONAL_STATUS,
+  DELIVERED_EMPTY_OPERATIONAL_STATUS,
   IN_COMPOUND_OPERATIONAL_STATUS,
   LOCAL_TRAILER_OPERATIONAL_STATUS,
+  WAITING_LOADING_OPERATIONAL_STATUS,
   normalizeTrailerCurrentOperationalState,
   planTrailerCurrentStateRepair,
 } from "@/lib/operations/trailer-current-state";
@@ -45,6 +48,67 @@ describe("normalizeTrailerCurrentOperationalState", () => {
     );
 
     expect(result.operational_status).toBe(IN_COMPOUND_OPERATIONAL_STATUS);
+  });
+
+  it("Delivered Empty cannot remain In Compound after leaving the bay", () => {
+    const result = normalizeTrailerCurrentOperationalState({
+      departure_date: null,
+      is_local: false,
+      compound_position: null,
+      operational_status: IN_COMPOUND_OPERATIONAL_STATUS,
+      activeExportStatus: "delivered_empty",
+    });
+
+    expect(result.operational_status).toBe(DELIVERED_EMPTY_OPERATIONAL_STATUS);
+    expect(result.changed).toBe(true);
+    expect(result.reason).toBe("export_off_compound");
+  });
+
+  it("Waiting Loading and Collected Loaded also leave In Compound", () => {
+    expect(
+      normalizeTrailerCurrentOperationalState({
+        departure_date: null,
+        is_local: false,
+        compound_position: null,
+        operational_status: IN_COMPOUND_OPERATIONAL_STATUS,
+        activeExportStatus: "waiting_loading",
+      }).operational_status,
+    ).toBe(WAITING_LOADING_OPERATIONAL_STATUS);
+
+    expect(
+      normalizeTrailerCurrentOperationalState({
+        departure_date: null,
+        is_local: false,
+        compound_position: null,
+        operational_status: IN_COMPOUND_OPERATIONAL_STATUS,
+        activeExportStatus: "collected_loaded",
+      }).operational_status,
+    ).toBe(COLLECTED_LOADED_OPERATIONAL_STATUS);
+  });
+
+  it("In Compound with no bay and no off-compound export becomes Awaiting Position", () => {
+    const result = normalizeTrailerCurrentOperationalState({
+      departure_date: null,
+      is_local: false,
+      compound_position: null,
+      operational_status: IN_COMPOUND_OPERATIONAL_STATUS,
+    });
+
+    expect(result.operational_status).toBe(AWAITING_POSITION_OPERATIONAL_STATUS);
+    expect(result.reason).toBe("awaiting_position");
+  });
+
+  it("a completed trailer that returned to a valid bay can become In Compound again", () => {
+    const result = normalizeTrailerCurrentOperationalState({
+      departure_date: null,
+      is_local: false,
+      compound_position: "P01",
+      operational_status: DELIVERED_EMPTY_OPERATIONAL_STATUS,
+      activeExportStatus: "completed",
+    });
+
+    expect(result.operational_status).toBe(IN_COMPOUND_OPERATIONAL_STATUS);
+    expect(result.reason).toBe("returned_to_compound");
   });
 
   it("no-position Main trailer may remain Awaiting Position", () => {

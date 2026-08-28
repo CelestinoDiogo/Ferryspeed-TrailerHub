@@ -67,7 +67,7 @@ describe("canonical Stock Check expected stock", () => {
     expect(isCanonicalStockCheckExpectedTrailer(trailer(), "delivered_empty")).toBe(false);
     expect(isCanonicalStockCheckExpectedTrailer(trailer(), "waiting_loading")).toBe(false);
     expect(isCanonicalStockCheckExpectedTrailer(trailer(), "collected_loaded")).toBe(false);
-    expect(isCanonicalStockCheckExpectedTrailer(trailer(), "completed")).toBe(false);
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), "completed")).toBe(true);
   });
 
   it("does not treat a stale position alone as presence", () => {

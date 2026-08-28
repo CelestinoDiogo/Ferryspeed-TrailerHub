@@ -2,7 +2,7 @@ import "server-only";
 
 import { calculateCollectionAging } from "@/lib/collection-aging";
 import type { Database } from "@/lib/database.types";
-import { isExportAllocationOverdue, normalizeExportAllocationRecord, type ExportAllocationRecord } from "@/lib/export-allocation";
+import { isExportAllocationOverdue, normalizeExportAllocationRecord, type ExportAllocationRecord, buildActiveExportStatusByTrailerId, isTrailerPresentInCompoundInventory, EXPORT_ACTIVE_STATUSES } from "@/lib/export-allocation";
 import { moduleKeys, type PermissionModuleKey } from "@/lib/auth/permissions";
 import { requirePermission } from "@/lib/rbac/service";
 import type { AssistantContext, AssistantIntent, AssistantQueryResult } from "@/lib/ai-assistant-foundation/types";
@@ -709,18 +709,30 @@ const queryCompoundList = async (
   }
 
   const limit = sanitizeLimit(options?.limit);
-  const { data, error } = await context.supabase
-    .from("trailers")
-    .select("id, trailer_number, customer, load_status, operational_status, compound_position, arrival_date, departure_date, is_local")
-    .is("departure_date", null)
-    .order("arrival_date", { ascending: true })
-    .limit(600);
+  const [{ data, error }, { data: exportData, error: exportError }] = await Promise.all([
+    context.supabase
+      .from("trailers")
+      .select("id, trailer_number, customer, load_status, operational_status, compound_position, arrival_date, departure_date, is_local")
+      .is("departure_date", null)
+      .order("arrival_date", { ascending: true })
+      .limit(600),
+    context.supabase
+      .from("export_allocations")
+      .select("trailer_id, status")
+      .in("status", Array.from(EXPORT_ACTIVE_STATUSES)),
+  ]);
 
   if (error) {
     throw error;
   }
+  if (exportError) {
+    throw exportError;
+  }
 
-  const rows = ((data ?? []) as TrailerRow[]).filter((row) => row.is_local !== true && Boolean(row.compound_position));
+  const statusByTrailerId = buildActiveExportStatusByTrailerId(exportData ?? []);
+  const rows = ((data ?? []) as TrailerRow[]).filter((row) =>
+    isTrailerPresentInCompoundInventory(row, statusByTrailerId.get(row.id)),
+  );
 
   if (intentName === "compound_summary") {
     const occupied = rows.length;

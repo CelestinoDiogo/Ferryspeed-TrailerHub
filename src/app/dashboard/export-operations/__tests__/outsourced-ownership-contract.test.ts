@@ -17,7 +17,7 @@ describe("outsourced Export ownership contract", () => {
   });
 
   it("blocks trailers that already have an active delivery booking", () => {
-    expect(source).toContain("isTrailerEligibleForNewExportJob");
+    expect(source).toContain("isTrailerAvailableForNewExportAllocation");
     expect(source).toContain(".from(\"delivery_bookings\")");
     expect(source).toContain("DELIVERY_BOOKING_RELEASE_STATUS_QUERY");
   });

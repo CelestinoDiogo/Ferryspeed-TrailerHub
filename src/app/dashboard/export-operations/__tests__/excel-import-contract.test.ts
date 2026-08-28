@@ -45,7 +45,7 @@ describe("Export later trailer assignment contract", () => {
   it("assigns a trailer later through the server eligibility route", () => {
     expect(assignmentSource).toContain("Trailer cannot be changed after status progressed beyond allocated.");
     expect(assignmentSource).toContain("/api/export-allocations/assign-trailer");
-    expect(assignmentSource).toContain("isTrailerEligibleForNewExportJob");
+    expect(assignmentSource).toContain("isTrailerAvailableForNewExportAllocation");
     expect(assignmentSource).toContain("formState.trailer_id");
     expect(assignmentSource).toContain("UNASSIGNED_EXPORT_TRAILER_LABEL");
   });

@@ -1,6 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
-import { isExportAllocationOffCompoundStatus } from "@/lib/export-allocation";
+import {
+  isExportAllocationOffCompoundStatus,
+  normalizeExportAllocationStatus,
+} from "@/lib/export-allocation";
 
 type StateSupabase = SupabaseClient<Database>;
 
@@ -8,6 +11,9 @@ export const IN_COMPOUND_OPERATIONAL_STATUS = "In Compound";
 export const AWAITING_POSITION_OPERATIONAL_STATUS = "Awaiting Position";
 export const LOCAL_TRAILER_OPERATIONAL_STATUS = "Local Trailer";
 export const DEPARTED_OPERATIONAL_STATUS = "Departed";
+export const DELIVERED_EMPTY_OPERATIONAL_STATUS = "Delivered Empty";
+export const WAITING_LOADING_OPERATIONAL_STATUS = "Waiting Loading";
+export const COLLECTED_LOADED_OPERATIONAL_STATUS = "Collected Loaded";
 
 export type TrailerCurrentStateIntent = "sync" | "place_on_compound";
 
@@ -77,6 +83,17 @@ export const isStaleCompoundOperationalStatus = (value?: string | null) => {
   return STALE_COMPOUND_LABELS.has(statusKey(value)) || trimmed === "in_compound";
 };
 
+export function operationalStatusForOffCompoundExport(status?: string | null) {
+  switch (normalizeExportAllocationStatus(status)) {
+    case "waiting_loading":
+      return WAITING_LOADING_OPERATIONAL_STATUS;
+    case "collected_loaded":
+      return COLLECTED_LOADED_OPERATIONAL_STATUS;
+    default:
+      return DELIVERED_EMPTY_OPERATIONAL_STATUS;
+  }
+}
+
 export function normalizeTrailerCurrentOperationalState(
   input: TrailerCurrentStateInput,
   options?: { intent?: TrailerCurrentStateIntent },
@@ -102,6 +119,17 @@ export function normalizeTrailerCurrentOperationalState(
       nextStatus = LOCAL_TRAILER_OPERATIONAL_STATUS;
       reason = "local_trailer";
     }
+  } else if (offCompoundExport) {
+    const lifecycleStatus = operationalStatusForOffCompoundExport(input.activeExportStatus);
+    if (
+      currentKey === "in compound"
+      || currentKey === "allocated"
+      || isStaleCompoundOperationalStatus(currentStatus)
+      || !currentStatus
+    ) {
+      nextStatus = lifecycleStatus;
+      reason = "export_off_compound";
+    }
   } else if (intent === "place_on_compound" || (!hasDepartureDate && hasValidBay && !offCompoundExport)) {
     if (intent === "place_on_compound" && hasDepartureDate) {
       nextDate = null;
@@ -110,9 +138,16 @@ export function normalizeTrailerCurrentOperationalState(
     }
 
     if (!hasDepartureDate || intent === "place_on_compound") {
-      if (!preserveCurrent && (!currentStatus || isStaleCompoundOperationalStatus(currentStatus))) {
+      const leftoverOffCompoundLabel =
+        currentKey === "delivered empty"
+        || currentKey === "waiting loading"
+        || currentKey === "collected loaded";
+      if (
+        leftoverOffCompoundLabel
+        || (!preserveCurrent && (!currentStatus || isStaleCompoundOperationalStatus(currentStatus)))
+      ) {
         nextStatus = IN_COMPOUND_OPERATIONAL_STATUS;
-        reason = reason === "returned_to_compound" ? reason : "compound_present";
+        reason = reason === "returned_to_compound" ? reason : leftoverOffCompoundLabel ? "returned_to_compound" : "compound_present";
       }
     }
 
@@ -123,7 +158,15 @@ export function normalizeTrailerCurrentOperationalState(
       }
     }
   } else if (!hasDepartureDate && !hasValidBay) {
-    if (!preserveCurrent && (!currentStatus || currentKey === "departed" || currentKey === "local trailer")) {
+    if (
+      !preserveCurrent
+      && (
+        !currentStatus
+        || currentKey === "departed"
+        || currentKey === "local trailer"
+        || currentKey === "in compound"
+      )
+    ) {
       nextStatus = AWAITING_POSITION_OPERATIONAL_STATUS;
       reason = "awaiting_position";
     }

@@ -63,7 +63,7 @@ export const shouldOfferStartStockCheck = ({
 }) => !isLoading && !openStockCheck && !pageError;
 
 export const STOCK_CHECK_EXPECTED_PREDICATE =
-  "isTrailerPresentInCompoundInventory: no departure_date, is_local !== true, valid P01-P50 position, export status not off-compound. ALLOCATED remains included.";
+  "isTrailerPresentInCompoundInventory: no departure_date, is_local !== true, valid P01-P50 position, export status not delivered_empty/waiting_loading/collected_loaded. ALLOCATED and completed-with-bay remain included.";
 
 export const isCanonicalStockCheckExpectedTrailer = (
   trailer: CanonicalStockCheckTrailer,

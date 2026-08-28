@@ -13,10 +13,12 @@ import { useCurrentUser } from "@/lib/auth/use-current-user";
 import type { Database } from "@/lib/database.types";
 import {
   ASSIGN_TRAILER_BEFORE_OPERATION_MESSAGE,
+  buildActiveExportStatusByTrailerId,
   getAdvanceStatusActionLabel,
   getExportAllocationStatusLabel,
   getExportAllocationTrailerLabel,
   hasAssignedTrailer,
+  isTrailerPresentInCompoundInventory,
   normalizeExportAllocationRecord,
   type ExportAllocationRecord,
   type ExportAllocationStatus,
@@ -408,6 +410,7 @@ export function SupervisorMobileDashboard() {
       const nextVesselTrailers = (vesselTrailerResult.data ?? []) as VesselTrailerRow[];
       const nextAlerts = (alertsResult.data ?? []) as OperationalAlertRow[];
       const nextExports = ((exportResult.data ?? []) as ExportRow[]).map((row) => normalizeExportAllocationRecord(row));
+      const activeExportStatusByTrailerId = buildActiveExportStatusByTrailerId(nextExports);
       const nextBookings = ((assignmentResult.data ?? []) as Array<Record<string, unknown>>).map((row) => {
         const driver = row["drivers"] as Record<string, unknown> | null;
         return {
@@ -426,7 +429,9 @@ export function SupervisorMobileDashboard() {
       const arrivedCount = nextVesselTrailers.filter((row) => isArrivedState(row.arrival_status)).length;
       const priorityTrailers = nextVesselTrailers.filter((row) => normalizeText(row.priority_level) === "priority").length;
       const temperatureAlerts = nextVesselTrailers.filter((row) => row.has_temperature_alert === true).length;
-      const inCompound = nextTrailers.filter((row) => row.is_local !== true && (row.compound_position ?? "").trim().length > 0).length;
+      const inCompound = nextTrailers.filter((row) =>
+        isTrailerPresentInCompoundInventory(row, activeExportStatusByTrailerId.get(row.id)),
+      ).length;
 
       setTrailers(nextTrailers);
       setVesselOperations(nextVessels);
@@ -597,7 +602,9 @@ export function SupervisorMobileDashboard() {
 
   const compoundRows = useMemo(() => {
     const normalized = compoundFilter.trim().toLowerCase();
-    const onlyCompound = trailersWithCommitments.filter((row) => row.is_local !== true && (row.compound_position ?? "").trim().length > 0);
+    const onlyCompound = trailersWithCommitments.filter((row) =>
+      isTrailerPresentInCompoundInventory(row, row.activeExportStatus),
+    );
 
     if (!normalized) {
       return onlyCompound.slice(0, 120);

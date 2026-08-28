@@ -97,8 +97,10 @@ export const EXPORT_OFF_COMPOUND_STATUSES: ReadonlySet<ExportAllocationStatus> =
     "delivered_empty",
     "waiting_loading",
     "collected_loaded",
-    "completed",
   ]);
+
+export const CANONICAL_COMPOUND_PRESENCE_RULE =
+  "departure_date IS NULL AND is_local IS NOT TRUE AND valid P01-P50 bay AND active export status is not delivered_empty/waiting_loading/collected_loaded. completed is historical and does not by itself prove physical absence.";
 
 export const EXPORT_ACTIVE_STATUS_QUERY_VALUES = [
   "allocated",
@@ -353,21 +355,66 @@ export type TrailerAvailabilityInput = {
   compound_position?: string | null;
 };
 
+export type ExportAvailabilityCommitment = {
+  hasActiveAllocation?: boolean | null;
+  hasActiveDelivery?: boolean | null;
+  activeExportStatus?: string | null;
+};
+
 const normalizeText = (value?: string | null) =>
   (value ?? "").trim().toLowerCase();
+
+const isOffCompoundOperationalStatus = (value?: string | null) => {
+  const key = normalizeText(value).replace(/_/g, " ");
+  return key === "delivered empty" || key === "waiting loading" || key === "collected loaded";
+};
+
+const normalizeCompoundPosition = (value?: string | null) => {
+  const trimmed = (value ?? "").trim().toUpperCase();
+  const match = trimmed.match(/^(P|A)?0*(\d{1,2})$/);
+  if (!match) {
+    return null;
+  }
+
+  const numericValue = Number(match[2]);
+  if (numericValue < 1 || numericValue > 50) {
+    return null;
+  }
+
+  return `P${numericValue.toString().padStart(2, "0")}`;
+};
+
+export function isExportAllocationOffCompoundStatus(
+  status?: ExportAllocationStatus | string | null,
+): boolean {
+  const raw = (status ?? "").trim();
+  if (!raw) {
+    return false;
+  }
+
+  return EXPORT_OFF_COMPOUND_STATUSES.has(normalizeExportAllocationStatus(raw));
+}
 
 export function isTrailerAvailableForExportAllocation(
   trailer: TrailerAvailabilityInput,
   hasActiveAllocation: boolean,
+  activeExportStatus?: string | null,
 ): boolean {
   const isActive =
     !trailer.departure_date || trailer.departure_date.trim() === "";
 
-  if (!isActive || hasActiveAllocation) {
+  if (!isActive || hasActiveAllocation || isExportAllocationOffCompoundStatus(activeExportStatus)) {
     return false;
   }
 
   if (normalizeText(trailer.load_status) !== "empty") {
+    return false;
+  }
+
+  if (
+    isOffCompoundOperationalStatus(trailer.operational_status)
+    && !normalizeCompoundPosition(trailer.compound_position)
+  ) {
     return false;
   }
 
@@ -386,26 +433,22 @@ export function isTrailerAvailableForExportAllocation(
   return true;
 }
 
-export function isExportAllocationOffCompoundStatus(
-  status?: ExportAllocationStatus | string | null,
+export function isTrailerAvailableForNewExportAllocation(
+  trailer: TrailerAvailabilityInput,
+  commitment: ExportAvailabilityCommitment = {},
 ): boolean {
-  return EXPORT_OFF_COMPOUND_STATUSES.has(normalizeExportAllocationStatus(status));
+  // Canonical new-Export availability. Trailer Request must reuse this helper
+  // rather than inventing a parallel definition.
+  if (commitment.hasActiveDelivery === true) {
+    return false;
+  }
+
+  return isTrailerAvailableForExportAllocation(
+    trailer,
+    Boolean(commitment.hasActiveAllocation),
+    commitment.activeExportStatus,
+  );
 }
-
-const normalizeCompoundPosition = (value?: string | null) => {
-  const trimmed = (value ?? "").trim().toUpperCase();
-  const match = trimmed.match(/^(P|A)?0*(\d{1,2})$/);
-  if (!match) {
-    return null;
-  }
-
-  const numericValue = Number(match[2]);
-  if (numericValue < 1 || numericValue > 50) {
-    return null;
-  }
-
-  return `P${numericValue.toString().padStart(2, "0")}`;
-};
 
 export function isTrailerPresentInCompoundInventory(
   trailer: TrailerAvailabilityInput,
