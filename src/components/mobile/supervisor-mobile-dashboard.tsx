@@ -8,6 +8,7 @@ import { PermissionGuard } from "@/components/auth/permission-guard";
 import { StockCheckMobileCard } from "@/components/stock-check/stock-check-mobile-card";
 import { MobileInspectionPanel, type MobileInspectionProgress, type MobileInspectionTrailer } from "@/components/mobile/mobile-inspection-panel";
 import { canAccessModule, canPerformAction } from "@/lib/auth/permissions";
+import { oppositePhysicalLoadStatus } from "@/lib/operations/trailer-operational-corrections";
 import { toRoleLabel, type RoleKey } from "@/lib/auth/roles";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
 import type { Database } from "@/lib/database.types";
@@ -291,6 +292,7 @@ export function SupervisorMobileDashboard() {
   const canViewDepartures = mobileRoleKey ? canAccessModule(mobileRoleKey, "departures") : false;
   const canConfirmDepartures = mobileRoleKey ? canPerformAction(mobileRoleKey, "departures", "create") : false;
   const canViewExports = mobileRoleKey ? canAccessModule(mobileRoleKey, "export_operations") : false;
+  const canCorrectLoadStatus = mobileRoleKey ? canPerformAction(mobileRoleKey, "compound", "edit") : false;
 
   const [activeTab, setActiveTab] = useState<MobileTabKey>("home");
   const [isLoadingData, setIsLoadingData] = useState(true);
@@ -761,7 +763,7 @@ export function SupervisorMobileDashboard() {
   }, [actioningKeys]);
 
   const executeMobileAction = useCallback(async (input: {
-    actionType: "MARK_ARRIVED" | "START_INSPECTION" | "SAVE_INSPECTION_PROGRESS" | "COMPLETE_INSPECTION" | "CONFIRM_DEPARTURE";
+    actionType: "MARK_ARRIVED" | "START_INSPECTION" | "SAVE_INSPECTION_PROGRESS" | "COMPLETE_INSPECTION" | "CONFIRM_DEPARTURE" | "CHANGE_LOAD_STATUS";
     trailerRowId: string;
     payload: Record<string, unknown>;
     fallbackError: string;
@@ -883,6 +885,32 @@ export function SupervisorMobileDashboard() {
       },
       fallbackError: "Unable to record discharge.",
       successMessage: "Trailer discharged. Confirm reception on desktop to place it.",
+    });
+  }, [executeMobileAction, hasAction]);
+
+  const changeLoadStatus = useCallback(async (row: TrailerRow) => {
+    const nextLoadStatus = oppositePhysicalLoadStatus(row.load_status);
+    if (!nextLoadStatus || hasAction("CHANGE_LOAD_STATUS", row.id)) {
+      return false;
+    }
+
+    const trailerNumber = row.trailer_number ?? "this trailer";
+    const confirmed = window.confirm(`Change ${trailerNumber} from ${row.load_status ?? "Unknown"} to ${nextLoadStatus}?`);
+    if (!confirmed) {
+      return false;
+    }
+
+    return executeMobileAction({
+      actionType: "CHANGE_LOAD_STATUS",
+      trailerRowId: row.id,
+      payload: {
+        trailerId: row.id,
+        trailerNumber: row.trailer_number ?? undefined,
+        nextLoadStatus,
+        expectedCurrentLoadStatus: row.load_status,
+      },
+      fallbackError: "Unable to correct load status.",
+      successMessage: `${trailerNumber} set to ${nextLoadStatus}.`,
     });
   }, [executeMobileAction, hasAction]);
 
@@ -1786,6 +1814,22 @@ export function SupervisorMobileDashboard() {
                             <Badge tone="warn" text={reservationLabel} />
                           </div>
                         ) : null}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void changeLoadStatus(row);
+                          }}
+                          disabled={!canCorrectLoadStatus || !oppositePhysicalLoadStatus(row.load_status) || hasAction("CHANGE_LOAD_STATUS", row.id)}
+                          className="mt-3 inline-flex w-full items-center justify-center rounded-xl bg-slate-950 px-3 py-2 text-xs font-semibold text-white disabled:bg-slate-400"
+                        >
+                          {hasAction("CHANGE_LOAD_STATUS", row.id)
+                            ? "Updating..."
+                            : oppositePhysicalLoadStatus(row.load_status) === "Loaded"
+                              ? "Mark Loaded"
+                              : oppositePhysicalLoadStatus(row.load_status) === "Empty"
+                                ? "Mark Empty"
+                                : "Change Load Status"}
+                        </button>
                       </article>
                       );
                     })}

@@ -7,8 +7,11 @@ import { PrintButton } from "@/components/print/print-button";
 import { TrailerActivityTimeline } from "@/components/trailers/trailer-activity-timeline";
 import { TrailerAuditLogTable } from "@/components/trailers/trailer-audit-log-table";
 import { TrailerTimeline } from "@/components/trailers/trailer-timeline";
+import { TrailerOperationalCorrectionActions } from "@/components/operations/trailer-operational-correction-actions";
 import { supabase } from "@/lib/supabase";
 import type { Database } from "@/lib/database.types";
+import { useCurrentUser } from "@/lib/auth/use-current-user";
+import { canPerformAction } from "@/lib/auth/permissions";
 import { useOperationalRealtime } from "@/lib/realtime/operational-realtime";
 import { getTrailerActivity, type TrailerActivityRow } from "@/lib/trailer-activity";
 import { loadTrailerAuditLog, type TrailerAuditRow } from "@/lib/trailer-audit-log";
@@ -186,6 +189,8 @@ const buildInspectionSummary = (
 };
 
 export function Trailer360Page({ trailerId }: Trailer360PageProps) {
+  const { roleKey } = useCurrentUser();
+  const canCorrectTrailer = roleKey ? canPerformAction(roleKey, "compound", "edit") : false;
   const [activeTab, setActiveTab] = useState<"activity" | "overview" | "timeline">("activity");
   const [profile, setProfile] = useState<TrailerOperationalProfile | null>(null);
   const [activityRows, setActivityRows] = useState<TrailerActivityRow[]>([]);
@@ -206,7 +211,7 @@ export function Trailer360Page({ trailerId }: Trailer360PageProps) {
   const genericInspectionError = "Unable to load inspection details right now.";
   const genericGalleryError = "Unable to load inspection photos right now.";
 
-  const loadTrailer = useCallback(async () => {
+  const loadTrailer = useCallback(async (options?: { showLoading?: boolean }) => {
     if (!trailerId) {
       setPageError("Trailer not found.");
       setIsLoading(false);
@@ -220,7 +225,9 @@ export function Trailer360Page({ trailerId }: Trailer360PageProps) {
       return;
     }
 
-    setIsLoading(true);
+    if (options?.showLoading !== false) {
+      setIsLoading(true);
+    }
     setPageError(null);
     setVesselSectionError(null);
     setInspectionSectionError(null);
@@ -599,6 +606,18 @@ const previewUrl = signedData.signedUrl;
             </div>
           </div>
         </header>
+
+        {canCorrectTrailer ? (
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+            <TrailerOperationalCorrectionActions
+              trailer={trailer}
+              canAct={canCorrectTrailer}
+              onSuccess={async () => {
+                await loadTrailer({ showLoading: false });
+              }}
+            />
+          </section>
+        ) : null}
 
         <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex flex-wrap gap-2">

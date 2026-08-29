@@ -2,8 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { COMPOUND_REFRESH_STORAGE_KEY } from "@/lib/export-allocation";
-import { isExportAllocationActive, normalizeExportAllocationStatus } from "@/lib/export-allocation";
+import {
+  buildActiveDeliveryStatusByTrailerId,
+  buildActiveExportStatusByTrailerId,
+  COMPOUND_REFRESH_STORAGE_KEY,
+  DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES,
+  isTrailerEligibleForWaitingCompoundAssignment,
+} from "@/lib/export-allocation";
 import { supabase } from "@/lib/supabase";
 import { syncTrailerCurrentOperationalState } from "@/lib/operations/trailer-current-state";
 
@@ -52,12 +57,6 @@ type TrailerWithoutPositionRow = {
   departure_date?: string | null;
   is_local?: boolean | null;
   compound_position?: string | null;
-};
-
-type ExportAllocationStatusRow = {
-  trailer_id?: string | null;
-  status?: string | null;
-  updated_at?: string | null;
 };
 
 type WaitingQueueRow = CompoundWaitingActiveRow & {
@@ -160,6 +159,10 @@ const mapAssignmentErrorMessage = (message: string) => {
     return "There are no trailers waiting for a compound position.";
   }
 
+  if (normalized.includes("not eligible for waiting compound assignment")) {
+    return "This trailer is not eligible for a Compound position.";
+  }
+
   return message;
 };
 
@@ -172,30 +175,6 @@ const getWaitingMinutes = (waitingSince?: string | null) => {
   }
 
   return Math.max(0, Math.round((Date.now() - waitingDate.getTime()) / 60000));
-};
-
-const getLatestExportStatusByTrailerId = (rows: ExportAllocationStatusRow[]) => {
-  const sortedRows = [...rows].sort((left, right) => {
-    const leftTime = new Date(left.updated_at ?? 0).getTime();
-    const rightTime = new Date(right.updated_at ?? 0).getTime();
-
-    return rightTime - leftTime;
-  });
-
-  const statusByTrailerId = new Map<string, string>();
-
-  for (const row of sortedRows) {
-    const trailerId = row.trailer_id?.trim();
-    const status = row.status?.trim().toLowerCase();
-
-    if (!trailerId || !status || statusByTrailerId.has(trailerId)) {
-      continue;
-    }
-
-    statusByTrailerId.set(trailerId, status);
-  }
-
-  return statusByTrailerId;
 };
 
 const createImplicitQueueRow = (trailer: TrailerWithoutPositionRow): WaitingQueueRow => {
@@ -251,6 +230,7 @@ export default function CompoundWaitingPage() {
         { data: occupancyData, error: occupancyError },
         { data: noPositionTrailersData, error: noPositionTrailersError },
         { data: exportStatusData, error: exportStatusError },
+        { data: deliveryStatusData, error: deliveryStatusError },
       ] = await Promise.all([
         supabase
           .from("compound_waiting_active")
@@ -265,6 +245,10 @@ export default function CompoundWaitingPage() {
         supabase
           .from("export_allocations")
           .select("trailer_id, status, updated_at"),
+        supabase
+          .from("delivery_bookings")
+          .select("trailer_id, status")
+          .in("status", [...DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES]),
       ]);
 
       if (waitingError) {
@@ -279,6 +263,9 @@ export default function CompoundWaitingPage() {
       if (exportStatusError) {
         throw exportStatusError;
       }
+      if (deliveryStatusError) {
+        throw deliveryStatusError;
+      }
 
       const sortedFormalRows = ((waitingData ?? []) as CompoundWaitingActiveRow[]).sort((left, right) => {
         const leftPriority = PRIORITY_ORDER[left.priority_level] ?? 99;
@@ -290,29 +277,35 @@ export default function CompoundWaitingPage() {
         return leftTime - rightTime;
       });
 
-      const statusByTrailerId = getLatestExportStatusByTrailerId(
-        (exportStatusData ?? []) as ExportAllocationStatusRow[],
+      const exportStatusByTrailerId = buildActiveExportStatusByTrailerId(
+        (exportStatusData ?? []) as Array<{ trailer_id?: string | null; status?: string | null }>,
+      );
+      const deliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(
+        (deliveryStatusData ?? []) as Array<{ trailer_id?: string | null; status?: string | null }>,
       );
 
-      const eligibleOperationalRows = ((noPositionTrailersData ?? []) as TrailerWithoutPositionRow[]).filter((trailer) => {
-        if (trailer.is_local === true) {
-          return false;
-        }
+      const eligibleOperationalRows = ((noPositionTrailersData ?? []) as TrailerWithoutPositionRow[]).filter((trailer) =>
+        isTrailerEligibleForWaitingCompoundAssignment(
+          trailer,
+          exportStatusByTrailerId.get(trailer.id),
+          deliveryStatusByTrailerId.get(trailer.id),
+        ),
+      );
 
-        if (trailer.departure_date && trailer.departure_date.trim() !== "") {
-          return false;
-        }
+      const eligibleFormalRows = sortedFormalRows.filter((row) => {
+        const matchingTrailer = ((noPositionTrailersData ?? []) as TrailerWithoutPositionRow[]).find(
+          (trailer) => trailer.id === row.trailer_id,
+        );
 
-        const exportStatus = statusByTrailerId.get(trailer.id);
-        if (exportStatus && isExportAllocationActive(normalizeExportAllocationStatus(exportStatus))) {
-          return false;
-        }
-
-        return true;
+        return isTrailerEligibleForWaitingCompoundAssignment(
+          matchingTrailer ?? { id: row.trailer_id, departure_date: null, is_local: false },
+          exportStatusByTrailerId.get(row.trailer_id),
+          deliveryStatusByTrailerId.get(row.trailer_id),
+        );
       });
 
       const formalByTrailerId = new Map<string, WaitingQueueRow>();
-      for (const row of sortedFormalRows) {
+      for (const row of eligibleFormalRows) {
         formalByTrailerId.set(row.trailer_id, createFormalQueueRow(row));
       }
 
@@ -330,7 +323,7 @@ export default function CompoundWaitingPage() {
         return leftTime - rightTime;
       });
 
-      setFormalWaitingRows(sortedFormalRows);
+      setFormalWaitingRows(eligibleFormalRows);
       setImplicitWaitingRows(implicitRows);
       setWaitingRows(combinedRows);
       setOccupancy(((occupancyData ?? [])[0] as CompoundOccupancy | undefined) ?? null);

@@ -18,6 +18,10 @@ import { persistVesselInspectionDamage } from "@/lib/operations/persist-inspecti
 import { createTrailerActivity } from "@/lib/trailer-activity";
 import { getTemperatureToleranceSettingsFromStorage, isTemperatureOutOfRange } from "@/lib/temperature-tolerance";
 import { TrailerJobConflictError } from "@/lib/trailer-job-eligibility";
+import {
+  correctTrailerLoadStatus,
+  TrailerOperationalCorrectionError,
+} from "@/lib/operations/trailer-operational-corrections";
 import type { MobileActionConflict, MobileActionRequest } from "@/lib/mobile/mobile-actions";
 
 type RouteSupabase = SupabaseClient<Database>;
@@ -881,94 +885,55 @@ const runChangeLoadStatus = async (
     };
   }
 
-  const nextNotes = payload.notes?.trim() || null;
-  const updatePayload: Database["public"]["Tables"]["trailers"]["Update"] = {
-    load_status: payload.nextLoadStatus,
-  };
+  try {
+    const result = await correctTrailerLoadStatus(supabase, {
+      trailerId: trailer.id,
+      expectedCurrent: payload.expectedCurrentLoadStatus ?? trailer.load_status ?? payload.nextLoadStatus,
+      newLoadStatus: payload.nextLoadStatus,
+      reason: payload.notes?.trim() || "Master Mobile load status correction",
+      performedBy: operatorName,
+    });
 
-  if (payload.nextLoadStatus === "Loaded") {
-    updatePayload.customer = payload.customer?.trim() || trailer.customer;
-    updatePayload.consignee = payload.consignee?.trim() || trailer.consignee;
-    updatePayload.container_number = payload.containerNumber?.trim() || trailer.container_number;
-    updatePayload.load_description = payload.loadDescription?.trim() || trailer.load_description;
-    updatePayload.notes = nextNotes ?? trailer.notes;
-  } else {
-    updatePayload.load_description = payload.loadDescription?.trim() || null;
-    updatePayload.notes = nextNotes ?? trailer.notes;
-  }
+    return {
+      ok: true,
+      status: "success",
+      message: `${result.trailer_number ?? trailer.trailer_number ?? "Trailer"} set to ${result.new_load_status ?? payload.nextLoadStatus}.`,
+      retryable: false,
+      updatedTrailer: {
+        trailerId: result.trailer_id,
+        trailerNumber: result.trailer_number,
+        loadStatus: result.new_load_status,
+        compoundPosition: trailer.compound_position,
+        operationalStatus: trailer.operational_status,
+      },
+    };
+  } catch (error) {
+    const message = normalizeMessage(
+      (error as { message?: string } | null)?.message,
+      "Unable to update load status.",
+    );
+    const lower = message.toLowerCase();
+    const blocked =
+      lower.includes("controlled by")
+      || lower.includes("stock check")
+      || lower.includes("departed")
+      || lower.includes("current load status is");
 
-  const { data: updated, error: updateError } = await supabase
-    .from("trailers")
-    .update(updatePayload)
-    .eq("id", trailer.id)
-    .select("id, trailer_number, load_status, compound_position, operational_status")
-    .maybeSingle();
+    if (error instanceof TrailerOperationalCorrectionError && blocked) {
+      return buildConflict({
+        code: lower.includes("current load status is") ? "stale_load_status" : "load_status_blocked",
+        message,
+        serverState: { currentLoadStatus: trailer.load_status },
+      });
+    }
 
-  if (updateError || !updated) {
     return {
       ok: false,
       status: "failed",
-      message: buildVesselSupabaseErrorMessage(updateError, "Unable to update load status."),
-      retryable: true,
+      message,
+      retryable: !blocked,
     };
   }
-
-  const nowIso = new Date().toISOString();
-
-  await supabase.from("trailer_events").insert({
-    trailer_id: trailer.id,
-    trailer_number: trailer.trailer_number,
-    event_type: payload.nextLoadStatus === "Loaded" ? "trailer_loaded" : "trailer_emptied",
-    event_description: `Trailer marked as ${payload.nextLoadStatus.toLowerCase()} from Master Mobile.`,
-    old_value: {
-      load_status: trailer.load_status ?? null,
-      customer: trailer.customer ?? null,
-      consignee: trailer.consignee ?? null,
-      container_number: trailer.container_number ?? null,
-      load_description: trailer.load_description ?? null,
-      notes: trailer.notes ?? null,
-    },
-    new_value: {
-      load_status: payload.nextLoadStatus,
-      customer: updatePayload.customer ?? null,
-      consignee: updatePayload.consignee ?? null,
-      container_number: updatePayload.container_number ?? null,
-      load_description: updatePayload.load_description ?? null,
-      notes: updatePayload.notes ?? null,
-    },
-  });
-
-  await createTrailerActivity({
-    supabaseClient: supabase,
-    trailerId: trailer.id,
-    trailerNumber: updated.trailer_number ?? trailer.trailer_number ?? payload.trailerNumber ?? "UNKNOWN",
-    eventType: "load_status_changed",
-    eventTitle: "Load status changed",
-    eventDescription: `Load status set to ${payload.nextLoadStatus}.`,
-    sourceModule: "compound",
-    sourceRecordId: trailer.id,
-    previousStatus: trailer.load_status,
-    newStatus: payload.nextLoadStatus,
-    metadata: {
-      changed_at: nowIso,
-    },
-    performedBy: operatorName,
-    createdAt: nowIso,
-  });
-
-  return {
-    ok: true,
-    status: "success",
-    message: `${updated.trailer_number ?? trailer.trailer_number ?? "Trailer"} set to ${payload.nextLoadStatus}.`,
-    retryable: false,
-    updatedTrailer: {
-      trailerId: updated.id,
-      trailerNumber: updated.trailer_number,
-      loadStatus: updated.load_status,
-      compoundPosition: updated.compound_position,
-      operationalStatus: updated.operational_status,
-    },
-  };
 };
 
 const validateInspectionCompletion = (

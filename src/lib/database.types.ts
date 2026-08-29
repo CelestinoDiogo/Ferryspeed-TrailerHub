@@ -1016,6 +1016,43 @@ export type Database = {
           request_status: string;
         }[];
       };
+      correct_trailer_load_status: {
+        Args: {
+          p_trailer_id: string;
+          p_expected_current: string;
+          p_new_load_status: string;
+          p_reason?: string | null;
+          p_performed_by?: string | null;
+        };
+        Returns: {
+          trailer_id: string;
+          trailer_number: string | null;
+          previous_load_status: string | null;
+          new_load_status: string | null;
+          already_applied: boolean;
+          occurred_at: string;
+        }[];
+      };
+      convert_trailer_to_local: {
+        Args: {
+          p_trailer_id: string;
+          p_reason?: string | null;
+          p_performed_by?: string | null;
+        };
+        Returns: {
+          trailer_id: string;
+          trailer_number: string | null;
+          previous_is_local: boolean;
+          new_is_local: boolean;
+          previous_compound_position: string | null;
+          new_compound_position: string | null;
+          previous_operational_status: string | null;
+          new_operational_status: string | null;
+          waiting_list_cancelled: boolean;
+          already_applied: boolean;
+          occurred_at: string;
+        }[];
+      };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;

@@ -102,6 +102,57 @@ describe("executeMobileAction", () => {
     });
   });
 
+  it("corrects load status through the shared RPC without mutating customer fields", async () => {
+    const supabase = createSupabaseMock(
+      {
+        trailers: [
+          {
+            id: "trailer-1",
+            trailer_number: "FS1001",
+            load_status: "Empty",
+            compound_position: "P10",
+            operational_status: "In Compound",
+            departure_date: null,
+            is_local: false,
+          },
+        ],
+      },
+      {
+        data: [{
+          trailer_id: "trailer-1",
+          trailer_number: "FS1001",
+          previous_load_status: "Empty",
+          new_load_status: "Loaded",
+          already_applied: false,
+          occurred_at: "2026-08-29T08:00:00.000Z",
+        }],
+      },
+    );
+
+    const result = await executeMobileAction(supabase, user, {
+      actionType: "CHANGE_LOAD_STATUS",
+      payload: {
+        trailerId: "trailer-1",
+        trailerNumber: "FS1001",
+        nextLoadStatus: "Loaded",
+        expectedCurrentLoadStatus: "Empty",
+        customer: "Should Not Write",
+      },
+    });
+
+    expect(result.status).toBe("success");
+    expect(result.message).toContain("Loaded");
+    expect((supabase as { rpc: ReturnType<typeof vi.fn> }).rpc).toHaveBeenCalledWith(
+      "correct_trailer_load_status",
+      expect.objectContaining({
+        p_trailer_id: "trailer-1",
+        p_new_load_status: "Loaded",
+        p_expected_current: "Empty",
+      }),
+    );
+    expect(createTrailerActivityMock).not.toHaveBeenCalled();
+  });
+
   it("returns conflict for stale load status", async () => {
     const supabase = createSupabaseMock({
       trailers: [

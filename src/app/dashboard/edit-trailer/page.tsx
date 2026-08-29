@@ -273,11 +273,11 @@ export default function EditTrailerPage() {
       }
 
       const normalizedPosition = normalizeCompoundPosition(formValues.compoundPosition);
-      const targetIsLocal = formValues.isLocal === true;
-      let finalPosition = normalizedPosition;
+      const snapshotIsLocal = currentTrailerSnapshot.is_local === true;
+      let finalPosition = snapshotIsLocal ? null : normalizedPosition;
       let hasPositionConflict = false;
 
-      if (!targetIsLocal && !finalPosition) {
+      if (!snapshotIsLocal && !finalPosition) {
         const { firstAvailable } = await getCompoundPositionState(selectedTrailer.id);
         if (!firstAvailable) {
           setError("No compound positions available for this trailer.");
@@ -287,7 +287,7 @@ export default function EditTrailerPage() {
         finalPosition = firstAvailable;
       }
 
-      if (!targetIsLocal && finalPosition) {
+      if (!snapshotIsLocal && finalPosition) {
         const { data: occupiedTrailers, error: positionError } = await supabase
           .from("trailers")
           .select("id, trailer_number, compound_position")
@@ -331,25 +331,23 @@ export default function EditTrailerPage() {
           departure_date: currentTrailerSnapshot.departure_date,
           departure_time: currentTrailerSnapshot.departure_time,
           operational_status: currentTrailerSnapshot.operational_status,
-          is_local: targetIsLocal,
-          compound_position: targetIsLocal ? null : finalPosition,
+          is_local: snapshotIsLocal,
+          compound_position: snapshotIsLocal ? null : finalPosition,
         },
-        { intent: !targetIsLocal && finalPosition ? "place_on_compound" : "sync" },
+        { intent: !snapshotIsLocal && finalPosition ? "place_on_compound" : "sync" },
       );
 
       const updatePayload = {
         trailer_type: formValues.trailerType.trim() || null,
-        load_status: formValues.loadStatus.trim() || null,
         load_description: formValues.loadDescription.trim() || null,
         customer: formValues.customer.trim() || null,
         consignee: formValues.consignee.trim() || null,
         container_number: formValues.containerNumber.trim() || null,
-        compound_position: targetIsLocal ? null : finalPosition,
+        compound_position: snapshotIsLocal ? null : finalPosition,
         notes: formValues.notes.trim() || null,
         trailer_source: formValues.trailerSource,
         external_company: formValues.trailerSource === "outsourced" ? formValues.externalCompany.trim() || null : null,
         external_reference: formValues.trailerSource === "outsourced" ? formValues.externalReference.trim() || null : null,
-        is_local: targetIsLocal,
         operational_status: currentState.operational_status,
         ...currentState.patch,
       };
@@ -413,7 +411,7 @@ export default function EditTrailerPage() {
         },
         new_value: {
           trailer_type: updatePayload.trailer_type,
-          load_status: updatePayload.load_status,
+          load_status: currentTrailerSnapshot.load_status ?? null,
           load_description: updatePayload.load_description,
           customer: updatePayload.customer,
           consignee: updatePayload.consignee,
@@ -423,7 +421,7 @@ export default function EditTrailerPage() {
           trailer_source: updatePayload.trailer_source,
           external_company: updatePayload.external_company,
           external_reference: updatePayload.external_reference,
-          is_local: updatePayload.is_local,
+          is_local: currentTrailerSnapshot.is_local === true,
         },
       });
 
@@ -435,17 +433,6 @@ export default function EditTrailerPage() {
           event_description: "Trailer ownership source updated.",
           old_value: { trailer_source: currentTrailerSnapshot.trailer_source ?? "company" },
           new_value: { trailer_source: updatePayload.trailer_source },
-        });
-      }
-
-      if ((currentTrailerSnapshot.is_local === true) !== (updatePayload.is_local === true)) {
-        eventInserts.push({
-          trailer_id: selectedTrailer.id,
-          trailer_number: selectedTrailer.trailer_number ?? null,
-          event_type: "trailer_location_changed",
-          event_description: "Trailer location type updated between compound and local.",
-          old_value: { is_local: currentTrailerSnapshot.is_local === true },
-          new_value: { is_local: updatePayload.is_local === true },
         });
       }
 
@@ -501,7 +488,7 @@ export default function EditTrailerPage() {
         },
         newValue: {
           trailer_type: updatePayload.trailer_type,
-          load_status: updatePayload.load_status,
+          load_status: currentTrailerSnapshot.load_status ?? null,
           load_description: updatePayload.load_description,
           customer: updatePayload.customer,
           consignee: updatePayload.consignee,
@@ -511,7 +498,7 @@ export default function EditTrailerPage() {
           trailer_source: updatePayload.trailer_source,
           external_company: updatePayload.external_company,
           external_reference: updatePayload.external_reference,
-          is_local: updatePayload.is_local,
+          is_local: currentTrailerSnapshot.is_local === true,
         },
         sourceModule: "compound",
         performedBy: operatorName,
@@ -525,19 +512,6 @@ export default function EditTrailerPage() {
           description: "Compound position updated.",
           previousValue: { compound_position: currentTrailerSnapshot.compound_position ?? null },
           newValue: { compound_position: updatePayload.compound_position ?? null },
-          sourceModule: "compound",
-          performedBy: operatorName,
-        });
-      }
-
-      if ((currentTrailerSnapshot.load_status ?? "") !== (updatePayload.load_status ?? "")) {
-        await logTrailerEvent({
-          trailerId: selectedTrailer.id,
-          trailerNumber: selectedTrailer.trailer_number ?? null,
-          eventType: "load_status_changed",
-          description: "Load status changed.",
-          previousValue: { load_status: currentTrailerSnapshot.load_status ?? null },
-          newValue: { load_status: updatePayload.load_status ?? null },
           sourceModule: "compound",
           performedBy: operatorName,
         });
@@ -668,38 +642,12 @@ export default function EditTrailerPage() {
 
           <section className="mb-5 rounded-2xl border border-white/10 bg-slate-950/40 p-4">
             <p className="text-sm font-semibold text-white">Trailer Location</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => handleChange("isLocal", false)}
-                className={`rounded-2xl px-4 py-2 text-sm font-semibold transition ${
-                  !formValues.isLocal
-                    ? "bg-cyan-500 text-slate-950"
-                    : "border border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800"
-                }`}
-              >
-                Compound Trailer
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  handleChange("isLocal", true);
-                  handleChange("compoundPosition", "");
-                }}
-                className={`rounded-2xl px-4 py-2 text-sm font-semibold transition ${
-                  formValues.isLocal
-                    ? "bg-cyan-500 text-slate-950"
-                    : "border border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800"
-                }`}
-              >
-                Local Trailer
-              </button>
-            </div>
-            {formValues.isLocal ? (
-              <p className="mt-3 text-sm text-indigo-200">
-                Local trailers do not occupy a compound position and are excluded from compound occupancy.
-              </p>
-            ) : null}
+            <p className="mt-3 text-sm font-medium text-white">
+              {formValues.isLocal ? "Local Trailer" : "Compound Trailer"}
+            </p>
+            <p className="mt-2 text-sm text-slate-400">
+              Use Change to Local / Local Trailers Return to Main. Classification cannot be edited here.
+            </p>
           </section>
 
           <div className="grid gap-4 md:grid-cols-2">
@@ -720,14 +668,10 @@ export default function EditTrailerPage() {
 
             <div>
               <label className="mb-2 block text-sm font-medium text-slate-200">Load Status</label>
-              <select
-                value={formValues.loadStatus}
-                onChange={(event) => handleChange("loadStatus", event.target.value)}
-                className="w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none"
-              >
-                <option value="Empty">Empty</option>
-                <option value="Loaded">Loaded</option>
-              </select>
+              <p className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm text-white">
+                {formValues.loadStatus}
+              </p>
+              <p className="mt-2 text-sm text-slate-400">Use Change Load Status. Load status cannot be edited here.</p>
             </div>
 
             <div className="md:col-span-2">
@@ -805,7 +749,7 @@ export default function EditTrailerPage() {
               />
               <p className="mt-2 text-sm text-slate-400">
                 {formValues.isLocal
-                  ? "Local trailer selected. Compound position will be cleared on save."
+                  ? "Local trailers do not occupy a Compound bay. Use Local Trailers Return to Main to place this trailer on the Compound."
                   : "Use a value like P01 to P50. Occupied positions are blocked. If left empty, first available position is assigned."}
               </p>
             </div>

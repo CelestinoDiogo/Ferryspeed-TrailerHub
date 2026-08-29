@@ -539,6 +539,77 @@ export function isTrailerEligibleForCompoundViews(
   return true;
 }
 
+export function isTrailerEligibleForWaitingCompoundAssignment(
+  trailer: TrailerAvailabilityInput,
+  activeExportStatus?: ExportAllocationStatus | string | null,
+  activeDeliveryStatus?: string | null,
+): boolean {
+  return isTrailerEligibleForCompoundViews(trailer, activeExportStatus, activeDeliveryStatus);
+}
+
+export function holdsUniqueIndexCompoundPosition(trailer: TrailerAvailabilityInput): boolean {
+  const isActive = !trailer.departure_date || trailer.departure_date.trim() === "";
+  return isActive && trailer.is_local !== true && Boolean(normalizeCompoundPosition(trailer.compound_position));
+}
+
+export function isCompoundPositionAssignableForWaiting(
+  position: string,
+  occupants: TrailerAvailabilityInput[],
+  options?: {
+    activeExportStatusByTrailerId?: Map<string, string>;
+    activeDeliveryStatusByTrailerId?: Map<string, string>;
+    excludeTrailerId?: string | null;
+  },
+): boolean {
+  const normalized = normalizeCompoundPosition(position);
+  if (!normalized) {
+    return false;
+  }
+
+  for (const trailer of occupants) {
+    if (options?.excludeTrailerId && trailer.id === options.excludeTrailerId) {
+      continue;
+    }
+
+    if (normalizeCompoundPosition(trailer.compound_position) !== normalized) {
+      continue;
+    }
+
+    if (holdsUniqueIndexCompoundPosition(trailer)) {
+      return false;
+    }
+
+    const exportStatus = trailer.id ? options?.activeExportStatusByTrailerId?.get(trailer.id) : undefined;
+    const deliveryStatus = trailer.id ? options?.activeDeliveryStatusByTrailerId?.get(trailer.id) : undefined;
+    if (isTrailerPresentInCompoundInventory(trailer, exportStatus, deliveryStatus)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function getFirstAssignableCompoundPosition(
+  occupants: TrailerAvailabilityInput[],
+  options?: {
+    activeExportStatusByTrailerId?: Map<string, string>;
+    activeDeliveryStatusByTrailerId?: Map<string, string>;
+    excludeTrailerId?: string | null;
+    capacity?: number;
+  },
+): string | null {
+  const capacity = options?.capacity ?? 50;
+
+  for (let positionNumber = 1; positionNumber <= capacity; positionNumber += 1) {
+    const positionCode = `P${String(positionNumber).padStart(2, "0")}`;
+    if (isCompoundPositionAssignableForWaiting(positionCode, occupants, options)) {
+      return positionCode;
+    }
+  }
+
+  return null;
+}
+
 export function buildActiveExportStatusByTrailerId(
   allocations: Array<{ trailer_id?: string | null; status?: string | null }>,
 ) {

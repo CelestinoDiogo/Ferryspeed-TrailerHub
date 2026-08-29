@@ -23,6 +23,18 @@ vi.mock("@/lib/reports/report-data", () => ({
   loadCompoundReportData: (...args: unknown[]) => mockLoadCompoundReportData(...args),
 }));
 
+vi.mock("@/lib/auth/use-current-user", () => ({
+  useCurrentUser: () => ({
+    userId: "user-1",
+    email: "supervisor@example.com",
+    fullName: "Supervisor",
+    roleKey: "supervisor",
+    isActive: true,
+    loadError: null,
+    isLoading: false,
+  }),
+}));
+
 const mockFrom = vi.fn((table: string) => {
   const rowsByTable: Record<string, Array<Record<string, unknown>>> = {
     vessel_operation_trailers: [],
@@ -228,6 +240,16 @@ describe("Compound Loaded visual treatment", () => {
     expect((await screen.findAllByText("PFC123")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("PRO100").length).toBeGreaterThan(0);
     expect(screen.queryByText("PTT108")).not.toBeInTheDocument();
+  });
+
+  it("shows Change Load Status and Change to Local on the selected Compound trailer", async () => {
+    render(<CompoundPage />);
+
+    const loadedCard = await getBayCard("PFC123");
+    fireEvent.click(loadedCard);
+
+    expect(await screen.findByRole("button", { name: "Mark Empty" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change to Local" })).toBeInTheDocument();
   });
 });
 

@@ -49,6 +49,9 @@ import { useOperationalRealtime } from "@/lib/realtime/operational-realtime";
 import { createTrailerActivity } from "@/lib/trailer-activity";
 import { resolveAuditOperatorName } from "@/lib/trailer-audit-log";
 import { TrailerHistoryDrawer } from "@/components/trailers/trailer-history-drawer";
+import { TrailerOperationalCorrectionActions } from "@/components/operations/trailer-operational-correction-actions";
+import { useCurrentUser } from "@/lib/auth/use-current-user";
+import { canPerformAction } from "@/lib/auth/permissions";
 
 // ============================================================================
 // Types
@@ -404,6 +407,8 @@ const getReadinessLabel = (level: ReadinessLevel | null): string => {
 export default function CompoundPage() {
   const router = useRouter();
   const pathname = usePathname();
+  const { roleKey } = useCurrentUser();
+  const canCorrectTrailer = roleKey ? canPerformAction(roleKey, "compound", "edit") : false;
 
   const [trailers, setTrailers] = useState<TrailerRecord[]>([]);
   const [bookings, setBookings] = useState<DeliveryBooking[]>([]);
@@ -1665,6 +1670,20 @@ export default function CompoundPage() {
                     Close
                   </button>
                 </div>
+                {canCorrectTrailer ? (
+                  <div className="mt-4 rounded-2xl border border-white/10 bg-black/20 p-4">
+                    <TrailerOperationalCorrectionActions
+                      trailer={selectedState.trailer}
+                      canAct={canCorrectTrailer}
+                      onSuccess={async (kind) => {
+                        if (kind === "local") {
+                          setSelectedPosition(null);
+                        }
+                        await loadData();
+                      }}
+                    />
+                  </div>
+                ) : null}
               </section>
             ) : null}
 

@@ -1003,7 +1003,7 @@ describe("SupervisorMobileDashboard", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
   });
 
-  it("shows reservation state on Compound without exposing write actions", async () => {
+  it("shows reservation state on Compound and Change Load Status without Move or Change to Local", async () => {
     tableData = {
       ...buildBaseData(),
       delivery_bookings: [
@@ -1035,10 +1035,14 @@ describe("SupervisorMobileDashboard", () => {
 
     const deliveryCard = getTrailerCard("FS1001");
     expect(within(deliveryCard).getByText("Reserved - Delivery")).toBeInTheDocument();
-    expect(within(deliveryCard).queryByRole("button", { name: /Move|Load/i })).not.toBeInTheDocument();
+    expect(within(deliveryCard).queryByRole("button", { name: /Move/i })).not.toBeInTheDocument();
+    expect(within(deliveryCard).queryByRole("button", { name: /Change to Local/i })).not.toBeInTheDocument();
+    expect(within(deliveryCard).getByRole("button", { name: "Mark Loaded" })).toBeInTheDocument();
 
     const exportCard = getTrailerCard("FS1002");
     expect(within(exportCard).getByText("Reserved - Export")).toBeInTheDocument();
+    expect(within(exportCard).queryByRole("button", { name: /Change to Local/i })).not.toBeInTheDocument();
+    expect(within(exportCard).getByRole("button", { name: "Mark Empty" })).toBeInTheDocument();
   });
 
   it("highlights Loaded Compound trailers in blue with a LOADED badge", async () => {
