@@ -114,6 +114,15 @@ describe("Compound Loaded visual semantics", () => {
 
     expect(isTrailerEligibleForCompoundViews(present, "allocated")).toBe(true);
     expect(isTrailerEligibleForCompoundViews(present, "delivered_empty")).toBe(false);
+    expect(isTrailerEligibleForCompoundViews(present, null, "delivered")).toBe(false);
+    expect(isTrailerEligibleForCompoundViews(present, null, "on_delivery")).toBe(false);
     expect(isTrailerLoadStatusLoaded("Loaded")).toBe(true);
+    expect(
+      isTrailerEligibleForCompoundViews(
+        { ...present, load_status: "Loaded" },
+        null,
+        "delivered",
+      ),
+    ).toBe(false);
   });
 });

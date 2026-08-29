@@ -220,7 +220,7 @@ export function isTrailerShownOnTrailerRequestAvailableBoard(
   commitment: ExportAvailabilityCommitment = {},
 ): boolean {
   return (
-    isTrailerPresentInCompoundInventory(trailer, commitment.activeExportStatus)
+    isTrailerPresentInCompoundInventory(trailer, commitment.activeExportStatus, commitment.activeDeliveryStatus)
     && isTrailerAvailableForNewExportAllocation(trailer, commitment)
   );
 }

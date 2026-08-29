@@ -13,6 +13,7 @@ import { useCurrentUser } from "@/lib/auth/use-current-user";
 import type { Database } from "@/lib/database.types";
 import {
   ASSIGN_TRAILER_BEFORE_OPERATION_MESSAGE,
+  buildActiveDeliveryStatusByTrailerId,
   buildActiveExportStatusByTrailerId,
   getAdvanceStatusActionLabel,
   getExportAllocationStatusLabel,
@@ -314,6 +315,7 @@ export function SupervisorMobileDashboard() {
   const selectedVesselIdRef = useRef<string | null>(selectedVesselId);
   const [actioningKeys, setActioningKeys] = useState<string[]>([]);
   const [reservedDeliveryTrailerIds, setReservedDeliveryTrailerIds] = useState<string[]>([]);
+  const [deliveryStatusByTrailerId, setDeliveryStatusByTrailerId] = useState<Record<string, string>>({});
 
   const [inspectionPanelOpen, setInspectionPanelOpen] = useState(false);
   const [inspectionTrailerId, setInspectionTrailerId] = useState<string | null>(null);
@@ -432,6 +434,7 @@ export function SupervisorMobileDashboard() {
           status: row["status"] as string,
         } as DriverAssignmentRow;
       });
+      const activeDeliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(nextBookings);
       const nextAssignments = nextBookings.filter((row) => Boolean(row.driver_id));
       const reservedByDelivery = [...getTrailerIdsReservedByActiveDeliveryBookings(nextBookings)];
 
@@ -440,7 +443,11 @@ export function SupervisorMobileDashboard() {
       const priorityTrailers = nextVesselTrailers.filter((row) => normalizeText(row.priority_level) === "priority").length;
       const temperatureAlerts = nextVesselTrailers.filter((row) => row.has_temperature_alert === true).length;
       const inCompound = nextTrailers.filter((row) =>
-        isTrailerPresentInCompoundInventory(row, activeExportStatusByTrailerId.get(row.id)),
+        isTrailerPresentInCompoundInventory(
+          row,
+          activeExportStatusByTrailerId.get(row.id),
+          activeDeliveryStatusByTrailerId.get(row.id),
+        ),
       ).length;
 
       setTrailers(nextTrailers);
@@ -450,6 +457,7 @@ export function SupervisorMobileDashboard() {
       setExports(nextExports);
       setDriverAssignments(nextAssignments);
       setReservedDeliveryTrailerIds(reservedByDelivery);
+      setDeliveryStatusByTrailerId(Object.fromEntries(activeDeliveryStatusByTrailerId));
       setSummary({
         inCompound,
         pendingArrivals,
@@ -607,13 +615,14 @@ export function SupervisorMobileDashboard() {
       reservedByDelivery: reservedDeliveryTrailerIds,
       exportStatusByTrailerId: getActiveExportStatusByTrailerId(exports),
       exportCustomerByTrailerId: getActiveExportCustomerByTrailerId(exports),
+      deliveryStatusByTrailerId: new Map(Object.entries(deliveryStatusByTrailerId)),
     });
-  }, [exports, reservedDeliveryTrailerIds, trailers]);
+  }, [deliveryStatusByTrailerId, exports, reservedDeliveryTrailerIds, trailers]);
 
   const compoundRows = useMemo(() => {
     const normalized = compoundFilter.trim().toLowerCase();
     const onlyCompound = trailersWithCommitments.filter((row) =>
-      isTrailerPresentInCompoundInventory(row, row.activeExportStatus),
+      isTrailerPresentInCompoundInventory(row, row.activeExportStatus, row.activeDeliveryStatus),
     );
 
     if (!normalized) {

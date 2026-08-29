@@ -101,6 +101,7 @@ beforeEach(() => {
       },
     ],
     bookingsData: [],
+    offCompoundDeliveriesData: [],
     exportAllocationsData: [],
   });
 });
@@ -167,6 +168,7 @@ describe("Compound Loaded visual treatment", () => {
         },
       ],
       bookingsData: [],
+      offCompoundDeliveriesData: [],
       exportAllocationsData: [
         {
           trailer_id: "t-off-compound",

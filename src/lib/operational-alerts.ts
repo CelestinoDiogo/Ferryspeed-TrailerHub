@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/database.types";
 import { supabase } from "@/lib/supabase";
-import { normalizeExportAllocationRecord, type ExportAllocationRecord, type ExportAllocationStatus, buildActiveExportStatusByTrailerId, isTrailerPresentInCompoundInventory } from "@/lib/export-allocation";
+import { normalizeExportAllocationRecord, type ExportAllocationRecord, type ExportAllocationStatus, buildActiveDeliveryStatusByTrailerId, buildActiveExportStatusByTrailerId, DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES, isTrailerPresentInCompoundInventory } from "@/lib/export-allocation";
 import { isCancelledStockCheckStatus, normalizeTrailerNumber } from "@/lib/compound-stock-check";
 
 export type OperationalAlertRow = Database["public"]["Tables"]["operational_alerts"]["Row"];
@@ -1396,14 +1396,16 @@ const buildTargetAlerts = (
     photos: PhotoRow[];
     stockCheckItems: StockCheckItemRow[];
     exportAllocations: ExportAllocationRow[];
+    deliveryBookings: Array<{ trailer_id?: string | null; status?: string | null }>;
   },
 ): AlertCandidate[] => {
   const candidates: AlertCandidate[] = [];
   const movementMap = buildMovementActivityMap(data.trailerMovementActivity);
 
   const exportStatusByTrailerId = buildActiveExportStatusByTrailerId(data.exportAllocations);
+  const deliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(data.deliveryBookings);
   const compoundTrailers = data.trailers.filter((trailer) =>
-    isTrailerPresentInCompoundInventory(trailer, exportStatusByTrailerId.get(trailer.id)),
+    isTrailerPresentInCompoundInventory(trailer, exportStatusByTrailerId.get(trailer.id), deliveryStatusByTrailerId.get(trailer.id)),
   );
 
   for (const trailer of compoundTrailers) {
@@ -1638,6 +1640,7 @@ const loadOperationalAlertSourceData = async (client: SupabaseClient<Database>) 
     stockChecksResult,
     stockCheckItemsResult,
     exportAllocationsResult,
+    deliveryBookingsResult,
   ] = await Promise.all([
     client
       .from("trailers")
@@ -1670,6 +1673,10 @@ const loadOperationalAlertSourceData = async (client: SupabaseClient<Database>) 
       .from("export_allocations")
       .select("id, trailer_id, trailer_number, status, expected_return_at, allocated_at, delivered_empty_at, waiting_loading_at, collected_loaded_at, created_at, updated_at")
       .order("created_at", { ascending: false }),
+    client
+      .from("delivery_bookings")
+      .select("trailer_id, status")
+      .in("status", [...DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES]),
   ]);
 
   const firstError =
@@ -1680,7 +1687,8 @@ const loadOperationalAlertSourceData = async (client: SupabaseClient<Database>) 
     ?? photosResult.error
     ?? stockChecksResult.error
     ?? stockCheckItemsResult.error
-    ?? exportAllocationsResult.error;
+    ?? exportAllocationsResult.error
+    ?? deliveryBookingsResult.error;
   if (firstError) {
     throw new Error(firstError.message || "Unable to load operational alert source data.");
   }
@@ -1701,6 +1709,7 @@ const loadOperationalAlertSourceData = async (client: SupabaseClient<Database>) 
       liveStockCheckIds.has(item.stock_check_id),
     ),
     exportAllocations: (exportAllocationsResult.data ?? []) as ExportAllocationRow[],
+    deliveryBookings: (deliveryBookingsResult.data ?? []) as Array<{ trailer_id?: string | null; status?: string | null }>,
   };
 };
 

@@ -2,7 +2,7 @@ import "server-only";
 
 import { calculateCollectionAging } from "@/lib/collection-aging";
 import type { Database } from "@/lib/database.types";
-import { isExportAllocationOverdue, normalizeExportAllocationRecord, type ExportAllocationRecord, buildActiveExportStatusByTrailerId, isTrailerPresentInCompoundInventory, EXPORT_ACTIVE_STATUSES } from "@/lib/export-allocation";
+import { isExportAllocationOverdue, normalizeExportAllocationRecord, type ExportAllocationRecord, buildActiveDeliveryStatusByTrailerId, buildActiveExportStatusByTrailerId, isTrailerPresentInCompoundInventory, EXPORT_ACTIVE_STATUSES, DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES } from "@/lib/export-allocation";
 import { moduleKeys, type PermissionModuleKey } from "@/lib/auth/permissions";
 import { requirePermission } from "@/lib/rbac/service";
 import type { AssistantContext, AssistantIntent, AssistantQueryResult } from "@/lib/ai-assistant-foundation/types";
@@ -709,7 +709,7 @@ const queryCompoundList = async (
   }
 
   const limit = sanitizeLimit(options?.limit);
-  const [{ data, error }, { data: exportData, error: exportError }] = await Promise.all([
+  const [{ data, error }, { data: exportData, error: exportError }, { data: deliveryData, error: deliveryError }] = await Promise.all([
     context.supabase
       .from("trailers")
       .select("id, trailer_number, customer, load_status, operational_status, compound_position, arrival_date, departure_date, is_local")
@@ -720,6 +720,10 @@ const queryCompoundList = async (
       .from("export_allocations")
       .select("trailer_id, status")
       .in("status", Array.from(EXPORT_ACTIVE_STATUSES)),
+    context.supabase
+      .from("delivery_bookings")
+      .select("trailer_id, status")
+      .in("status", [...DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES]),
   ]);
 
   if (error) {
@@ -728,10 +732,14 @@ const queryCompoundList = async (
   if (exportError) {
     throw exportError;
   }
+  if (deliveryError) {
+    throw deliveryError;
+  }
 
   const statusByTrailerId = buildActiveExportStatusByTrailerId(exportData ?? []);
+  const deliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(deliveryData ?? []);
   const rows = ((data ?? []) as TrailerRow[]).filter((row) =>
-    isTrailerPresentInCompoundInventory(row, statusByTrailerId.get(row.id)),
+    isTrailerPresentInCompoundInventory(row, statusByTrailerId.get(row.id), deliveryStatusByTrailerId.get(row.id)),
   );
 
   if (intentName === "compound_summary") {

@@ -40,6 +40,10 @@ vi.mock("@/lib/delivery-driver-assignment", () => ({
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
+    auth: {
+      getUser: vi.fn(async () => ({ data: { user: { id: "user-a", email: "a@test.com" } }, error: null })),
+    },
+    rpc: vi.fn(async () => ({ data: state.booking, error: null })),
     from: (table: string) => {
       if (table === "delivery_bookings") {
         return {

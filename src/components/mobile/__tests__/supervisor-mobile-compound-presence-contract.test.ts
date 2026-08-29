@@ -21,8 +21,10 @@ describe("Master Mobile Compound presence contract", () => {
     expect(mobileSource).toContain("isTrailerPresentInCompoundInventory");
     expect(mobileSource).toContain("buildActiveExportStatusByTrailerId");
     expect(mobileSource).not.toContain('row.is_local !== true && (row.compound_position ?? "").trim().length > 0');
-    expect(desktopCompoundSource).toContain("isTrailerEligibleForCompoundViews");
-    expect(desktopDashboardSource).toContain("isTrailerPresentInCompoundInventory");
+    expect(mobileSource).toContain("buildActiveDeliveryStatusByTrailerId");
+    expect(mobileSource).toContain("row.activeDeliveryStatus");
+    expect(desktopCompoundSource).toContain("buildActiveDeliveryStatusByTrailerId");
+    expect(desktopDashboardSource).toContain("buildActiveDeliveryStatusByTrailerId");
   });
 
   it("uses the same Loaded visual helper as desktop Compound", () => {
@@ -45,5 +47,8 @@ describe("Master Mobile Compound presence contract", () => {
     expect(isTrailerPresentInCompoundInventory(present, "delivered_empty")).toBe(false);
     expect(isTrailerPresentInCompoundInventory(present, "completed")).toBe(true);
     expect(isTrailerPresentInCompoundInventory(present, "allocated")).toBe(true);
+    expect(isTrailerPresentInCompoundInventory(present, null, "delivered")).toBe(false);
+    expect(isTrailerPresentInCompoundInventory(present, null, "on_delivery")).toBe(false);
+    expect(isTrailerPresentInCompoundInventory(present, null, "waiting_collection")).toBe(false);
   });
 });

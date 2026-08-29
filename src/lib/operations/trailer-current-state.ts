@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import {
+  isDeliveryOffCompoundStatus,
   isExportAllocationOffCompoundStatus,
   normalizeExportAllocationStatus,
 } from "@/lib/export-allocation";
@@ -14,6 +15,8 @@ export const DEPARTED_OPERATIONAL_STATUS = "Departed";
 export const DELIVERED_EMPTY_OPERATIONAL_STATUS = "Delivered Empty";
 export const WAITING_LOADING_OPERATIONAL_STATUS = "Waiting Loading";
 export const COLLECTED_LOADED_OPERATIONAL_STATUS = "Collected Loaded";
+export const ON_DELIVERY_OPERATIONAL_STATUS = "On Delivery";
+export const WAITING_COLLECTION_OPERATIONAL_STATUS = "Waiting Collection";
 
 export type TrailerCurrentStateIntent = "sync" | "place_on_compound";
 
@@ -24,6 +27,7 @@ export type TrailerCurrentStateInput = {
   is_local?: boolean | null;
   compound_position?: string | null;
   activeExportStatus?: string | null;
+  activeDeliveryStatus?: string | null;
 };
 
 export type TrailerCurrentStatePatch = {
@@ -94,6 +98,12 @@ export function operationalStatusForOffCompoundExport(status?: string | null) {
   }
 }
 
+export function operationalStatusForOffCompoundDelivery(status?: string | null) {
+  return (status ?? "").trim().toLowerCase() === "on_delivery"
+    ? ON_DELIVERY_OPERATIONAL_STATUS
+    : WAITING_COLLECTION_OPERATIONAL_STATUS;
+}
+
 export function normalizeTrailerCurrentOperationalState(
   input: TrailerCurrentStateInput,
   options?: { intent?: TrailerCurrentStateIntent },
@@ -103,6 +113,7 @@ export function normalizeTrailerCurrentOperationalState(
   const hasDepartureDate = hasText(input.departure_date);
   const hasValidBay = hasValidCompoundBay(input.compound_position);
   const offCompoundExport = isExportAllocationOffCompoundStatus(input.activeExportStatus);
+  const offCompoundDelivery = isDeliveryOffCompoundStatus(input.activeDeliveryStatus);
   const currentStatus = (input.operational_status ?? "").trim() || null;
   const currentKey = statusKey(currentStatus);
   const currentTime = input.departure_time ?? null;
@@ -130,7 +141,18 @@ export function normalizeTrailerCurrentOperationalState(
       nextStatus = lifecycleStatus;
       reason = "export_off_compound";
     }
-  } else if (intent === "place_on_compound" || (!hasDepartureDate && hasValidBay && !offCompoundExport)) {
+  } else if (offCompoundDelivery) {
+    const lifecycleStatus = operationalStatusForOffCompoundDelivery(input.activeDeliveryStatus);
+    if (
+      currentKey === "in compound"
+      || currentKey === "allocated"
+      || isStaleCompoundOperationalStatus(currentStatus)
+      || !currentStatus
+    ) {
+      nextStatus = lifecycleStatus;
+      reason = "delivery_off_compound";
+    }
+  } else if (intent === "place_on_compound" || (!hasDepartureDate && hasValidBay && !offCompoundExport && !offCompoundDelivery)) {
     if (intent === "place_on_compound" && hasDepartureDate) {
       nextDate = null;
       nextTime = null;
@@ -225,7 +247,7 @@ export function planTrailerCurrentStateRepair(
 export async function syncTrailerCurrentOperationalState(
   supabase: StateSupabase,
   trailerId: string,
-  options?: { intent?: TrailerCurrentStateIntent; activeExportStatus?: string | null },
+  options?: { intent?: TrailerCurrentStateIntent; activeExportStatus?: string | null; activeDeliveryStatus?: string | null },
 ) {
   const { data, error } = await supabase
     .from("trailers")
@@ -245,6 +267,7 @@ export async function syncTrailerCurrentOperationalState(
     {
       ...data,
       activeExportStatus: options?.activeExportStatus ?? null,
+      activeDeliveryStatus: options?.activeDeliveryStatus ?? null,
     },
     { intent: options?.intent ?? "sync" },
   );

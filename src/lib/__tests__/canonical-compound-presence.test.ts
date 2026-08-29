@@ -23,7 +23,8 @@ describe("canonical Compound physical presence", () => {
     expect(CANONICAL_COMPOUND_PRESENCE_RULE).toContain("delivered_empty");
     expect(CANONICAL_COMPOUND_PRESENCE_RULE).toContain("waiting_loading");
     expect(CANONICAL_COMPOUND_PRESENCE_RULE).toContain("collected_loaded");
-    expect(CANONICAL_COMPOUND_PRESENCE_RULE).toContain("completed is historical");
+    expect(CANONICAL_COMPOUND_PRESENCE_RULE).toContain("completed/collected are historical");
+    expect(CANONICAL_COMPOUND_PRESENCE_RULE).toContain("on_delivery/delivered/waiting_collection");
   });
 
   it("keeps ALLOCATED trailers physically present", () => {
@@ -97,5 +98,80 @@ describe("canonical Export availability", () => {
 
   it("keeps an Empty unallocated Compound trailer available", () => {
     expect(isTrailerAvailableForNewExportAllocation(compoundTrailer, {})).toBe(true);
+  });
+});
+
+describe("Delivery off-compound canonical presence", () => {
+  it("A: scheduled Delivery + valid bay is present", () => {
+    expect(isTrailerEligibleForCompoundViews(compoundTrailer, null, "scheduled")).toBe(true);
+    expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "scheduled")).toBe(true);
+  });
+
+  it("B: ready Delivery + valid bay is present", () => {
+    expect(isTrailerEligibleForCompoundViews(compoundTrailer, null, "ready")).toBe(true);
+    expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "ready")).toBe(true);
+  });
+
+  it("C: on_delivery + stale valid bay is not present", () => {
+    expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "on_delivery")).toBe(false);
+  });
+
+  it("D: delivered + stale valid bay is not present", () => {
+    expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "delivered")).toBe(false);
+  });
+
+  it("E: delivered + delivered_at NULL is still not present", () => {
+    expect(
+      isTrailerPresentInCompoundInventory(
+        { ...compoundTrailer, activeDeliveryStatus: "delivered" },
+        null,
+      ),
+    ).toBe(false);
+  });
+
+  it("F: waiting_collection + stale bay is not present", () => {
+    expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "waiting_collection")).toBe(false);
+  });
+
+  it("G: collected does not automatically become present without a valid physical return bay", () => {
+    expect(
+      isTrailerPresentInCompoundInventory(
+        { ...compoundTrailer, compound_position: null },
+        null,
+        "collected",
+      ),
+    ).toBe(false);
+  });
+
+  it("N: canonical occupancy excludes Delivery ghosts even with leftover bays", () => {
+    const occupants = [
+      { ...compoundTrailer, id: "pfc01", compound_position: "P01" },
+      { ...compoundTrailer, id: "pfc16", compound_position: "P11" },
+      { ...compoundTrailer, id: "pfc24", compound_position: "P30" },
+      { ...compoundTrailer, id: "keep", compound_position: "P02" },
+    ];
+    const deliveryStatus = new Map([
+      ["pfc01", "delivered"],
+      ["pfc16", "delivered"],
+      ["pfc24", "delivered"],
+    ]);
+    const present = occupants.filter((row) =>
+      isTrailerPresentInCompoundInventory(row, null, deliveryStatus.get(row.id) ?? null),
+    );
+    expect(present.map((row) => row.id)).toEqual(["keep"]);
+    expect(present).toHaveLength(1);
+  });
+
+  it("R: Export availability still excludes active Delivery", () => {
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { hasActiveDelivery: true }),
+    ).toBe(false);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, {
+        hasActiveDelivery: false,
+        activeExportStatus: "allocated",
+        hasActiveAllocation: true,
+      }),
+    ).toBe(false);
   });
 });

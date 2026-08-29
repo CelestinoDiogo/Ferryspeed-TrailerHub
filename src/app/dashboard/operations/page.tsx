@@ -12,6 +12,7 @@ import {
   getCollectionSeverity,
   formatCollectionDuration,
 } from "@/lib/collection-aging";
+import { advanceDeliveryBookingLifecycle, isDeliveryLifecycleAdvance } from "@/lib/operations/delivery-lifecycle";
 
 // ============================================================================
 // Types
@@ -616,6 +617,25 @@ export default function OperationsPage() {
     setStatusChanging(bookingId);
 
     try {
+      if (newStatus === "collected") {
+        throw new Error("Use Collected Loaded or Collected Empty to complete customer collection.");
+      }
+
+      if (isDeliveryLifecycleAdvance(currentStatus, newStatus)) {
+        const { data: authData } = await supabase.auth.getUser();
+        const updated = await advanceDeliveryBookingLifecycle(supabase, {
+          bookingId,
+          expectedCurrentStatus: currentStatus,
+          targetStatus: newStatus,
+          performedBy: authData.user?.email ?? authData.user?.id ?? null,
+        });
+        setAllBookings((prev) =>
+          prev.map((b) => (b.id === bookingId ? { ...b, status: updated.status } : b))
+        );
+        setTodayDeliveries((prev) =>
+          prev.map((b) => (b.id === bookingId ? { ...b, status: updated.status } : b))
+        );
+      } else {
       const { error: updateError } = await supabase
         .from("delivery_bookings")
         .update({ status: newStatus, updated_at: new Date().toISOString() })
@@ -647,6 +667,7 @@ export default function OperationsPage() {
       setTodayDeliveries((prev) =>
         prev.map((b) => (b.id === bookingId ? { ...b, status: newStatus } : b))
       );
+      }
 
       // Recalculate priority queue and alerts
       const todayKey = getLocalDateKey();

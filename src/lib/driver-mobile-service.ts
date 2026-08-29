@@ -4,6 +4,7 @@ import type { Database } from "@/lib/database.types";
 import { loadActiveDriverForUser, type DriverRow } from "@/lib/driver-access";
 import { calculateCollectionAging, type AgingLevel } from "@/lib/collection-aging";
 import { resolveDeliveredWithEscortOnCompletion } from "@/lib/operations/escort-flags";
+import { advanceDeliveryBookingLifecycle, isDeliveryLifecycleAdvance } from "@/lib/operations/delivery-lifecycle";
 
 type RouteSupabase = SupabaseClient<Database>;
 type DeliveryBookingRow = Database["public"]["Tables"]["delivery_bookings"]["Row"];
@@ -415,7 +416,6 @@ export async function applyDriverTaskAction(input: {
   }
 
   const nowIso = new Date().toISOString();
-  const transition = buildTransition(row, input.action, nowIso);
 
   if (normalizeStatus(row.status) === "waiting_collection") {
     if (!input.resultingLoadStatus) {
@@ -438,6 +438,46 @@ export async function applyDriverTaskAction(input: {
     }
 
     return collectedBooking as DeliveryBookingRow;
+  }
+
+  const transition = buildTransition(row, input.action, nowIso);
+
+  if (isDeliveryLifecycleAdvance(row.status, transition.nextStatus)) {
+    const updated = await advanceDeliveryBookingLifecycle(input.supabase, {
+      bookingId: row.id,
+      expectedCurrentStatus: row.status,
+      targetStatus: transition.nextStatus,
+      performedBy: resolveOperatorName(input.user),
+      deliveredWithEscort: transition.nextStatus === "delivered"
+        ? resolveDeliveredWithEscortOnCompletion({
+            escortNeeded: row.escort_required,
+            deliveredWithEscort: row.delivered_with_escort,
+          })
+        : null,
+    });
+
+    if (typeof input.temperatureC === "number" && Number.isFinite(input.temperatureC)) {
+      await createTrailerActivity({
+        supabaseClient: input.supabase,
+        trailerId: row.trailer_id,
+        trailerNumber: await resolveTrailerNumberForBooking(input.supabase, row),
+        eventType: "temperature_recorded",
+        eventTitle: "Driver temperature reading",
+        eventDescription: `Driver submitted ${input.temperatureC.toFixed(1)} C during ${input.action.toLowerCase()} action.`,
+        sourceModule: "delivery",
+        sourceRecordId: row.id,
+        metadata: {
+          action: input.action,
+          temperature_c: input.temperatureC,
+          driver_id: driver.id,
+          user_id: input.user.id,
+        },
+        performedBy: resolveOperatorName(input.user),
+        createdAt: nowIso,
+      });
+    }
+
+    return updated as DeliveryBookingRow;
   }
 
   const patch: Database["public"]["Tables"]["delivery_bookings"]["Update"] = {

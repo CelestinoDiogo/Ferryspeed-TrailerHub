@@ -26,6 +26,7 @@ import {
 } from "@/lib/collection-aging";
 import { resolveDeliveredWithEscortOnCompletion, shouldShowEscortBadge } from "@/lib/operations/escort-flags";
 import { EscortBadge, EscortYesNoField } from "@/components/operations/escort-flag-controls";
+import { advanceDeliveryBookingLifecycle, isDeliveryLifecycleAdvance } from "@/lib/operations/delivery-lifecycle";
 
 // ============================================================================
 // Types
@@ -264,10 +265,43 @@ export default function DeliveryDetailsPage() {
       const nextDriverId = values.driver_id.trim() || null;
       const nextDriver = drivers.find((driver) => driver.id === nextDriverId) ?? null;
 
-      // Auto-set timestamps on status transitions
-      const deliveredAtPatch = newStatus === "delivered" && !booking.delivered_at ? now : null;
-      const waitingCollectionSincePatch =
-        newStatus === "waiting_collection" && !booking.waiting_collection_since ? now : null;
+      const dailyRate = values.demurrage_daily_rate === ""
+        ? null
+        : parseFloat(values.demurrage_daily_rate);
+
+      const deliveredWithEscort = newStatus === "delivered" || newStatus === "waiting_collection" || newStatus === "collected"
+        ? resolveDeliveredWithEscortOnCompletion({
+            escortNeeded: values.escort_required,
+            deliveredWithEscort: values.delivered_with_escort,
+          })
+        : values.delivered_with_escort;
+
+      const { data: authData } = await supabase.auth.getUser();
+      const performedBy = authData.user?.email ?? authData.user?.id ?? null;
+      let lifecycleBooking: Pick<DeliveryBooking, "status" | "delivered_at" | "waiting_collection_since" | "delivered_with_escort"> | null = null;
+
+      if (isDeliveryLifecycleAdvance(prevStatus, newStatus)) {
+        const updated = await advanceDeliveryBookingLifecycle(supabase, {
+          bookingId: booking.id,
+          expectedCurrentStatus: prevStatus,
+          targetStatus: newStatus,
+          performedBy,
+          deliveredWithEscort: newStatus === "delivered" || newStatus === "waiting_collection" ? deliveredWithEscort : null,
+        });
+        lifecycleBooking = {
+          status: updated.status,
+          delivered_at: updated.delivered_at,
+          waiting_collection_since: updated.waiting_collection_since,
+          delivered_with_escort: updated.delivered_with_escort ?? deliveredWithEscort,
+        };
+      }
+
+      const deliveredAtPatch = lifecycleBooking
+        ? null
+        : newStatus === "delivered" && !booking.delivered_at ? now : null;
+      const waitingCollectionSincePatch = lifecycleBooking
+        ? null
+        : newStatus === "waiting_collection" && !booking.waiting_collection_since ? now : null;
       const collectedAtPatch = newStatus === "collected" && !booking.collected_at ? now : null;
 
       const timestampPatch: Partial<Pick<DeliveryBooking, "delivered_at" | "waiting_collection_since" | "collected_at">> = {};
@@ -281,17 +315,6 @@ export default function DeliveryDetailsPage() {
         timestampPatch.collected_at = collectedAtPatch;
       }
 
-      const dailyRate = values.demurrage_daily_rate === ""
-        ? null
-        : parseFloat(values.demurrage_daily_rate);
-
-      const deliveredWithEscort = newStatus === "delivered" || newStatus === "waiting_collection" || newStatus === "collected"
-        ? resolveDeliveredWithEscortOnCompletion({
-            escortNeeded: values.escort_required,
-            deliveredWithEscort: values.delivered_with_escort,
-          })
-        : values.delivered_with_escort;
-
       const { error: updateErr } = await supabase
         .from("delivery_bookings")
         .update({
@@ -304,7 +327,7 @@ export default function DeliveryDetailsPage() {
           booking_reference: values.booking_reference.trim() || null,
           escort_required: values.escort_required,
           delivered_with_escort: deliveredWithEscort,
-          status:          newStatus,
+          status:          lifecycleBooking?.status ?? newStatus,
           notes:           values.notes.trim() || null,
           collection_due_date: values.collection_due_date || null,
           demurrage_free_days:  values.demurrage_free_days,
@@ -323,7 +346,7 @@ export default function DeliveryDetailsPage() {
   let assignmentAuditFailed = false;
       let eventInsertFailed = false;
 
-      if (prevStatus !== newStatus) {
+      if (prevStatus !== newStatus && !lifecycleBooking) {
         events.push({
           type: "delivery_status_changed",
           desc: `Delivery status changed from ${statusLabel(prevStatus)} to ${statusLabel(newStatus)}.`,
@@ -412,6 +435,9 @@ export default function DeliveryDetailsPage() {
         demurrage_currency:  values.demurrage_currency || "GBP",
         demurrage_notes:     values.demurrage_notes.trim() || null,
         ...timestampPatch as Partial<DeliveryBooking>,
+        status: lifecycleBooking?.status ?? newStatus,
+        delivered_at: lifecycleBooking?.delivered_at ?? timestampPatch.delivered_at ?? booking.delivered_at,
+        waiting_collection_since: lifecycleBooking?.waiting_collection_since ?? timestampPatch.waiting_collection_since ?? booking.waiting_collection_since,
       };
 
       setBooking(updated);
@@ -450,24 +476,20 @@ export default function DeliveryDetailsPage() {
     // Move to waiting_collection
     setIsSaving(true);
     try {
-      const now = new Date().toISOString();
-      const { error: updErr } = await supabase
-        .from("delivery_bookings")
-        .update({ status: "waiting_collection", waiting_collection_since: booking.waiting_collection_since ?? now, updated_at: now })
-        .eq("id", booking.id);
-
-      if (updErr) throw updErr;
-
-      await supabase.from("trailer_events").insert({
-        trailer_id:        booking.trailer_id,
-        trailer_number:    booking.trailer_number,
-        event_type:        "waiting_collection_started",
-        event_description: "Trailer is now waiting for collection.",
-        old_value:         { status: "delivered" },
-        new_value:         { status: "waiting_collection" },
+      const { data: authData } = await supabase.auth.getUser();
+      const updated = await advanceDeliveryBookingLifecycle(supabase, {
+        bookingId: booking.id,
+        expectedCurrentStatus: "delivered",
+        targetStatus: "waiting_collection",
+        performedBy: authData.user?.email ?? authData.user?.id ?? null,
       });
 
-      setBooking((prev) => prev ? { ...prev, status: "waiting_collection", waiting_collection_since: prev.waiting_collection_since ?? now } : null);
+      setBooking((prev) => prev ? {
+        ...prev,
+        status: updated.status,
+        waiting_collection_since: updated.waiting_collection_since,
+        delivered_at: updated.delivered_at,
+      } : null);
       setValues((prev) => prev ? { ...prev, status: "waiting_collection" } : null);
       setNotice("Status updated to Waiting Collection.");
     } catch (e) {

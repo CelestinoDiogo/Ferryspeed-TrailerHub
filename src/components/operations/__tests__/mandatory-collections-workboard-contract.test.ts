@@ -15,6 +15,7 @@ describe("mandatory Collections workboard contract", () => {
   });
 
   it("uses authoritative atomic completion APIs", () => {
+    expect(source).toContain("advanceDeliveryBookingLifecycle");
     expect(source).toContain('supabase.rpc("complete_delivery_customer_collection"');
     expect(source).toContain("advanceExportAllocationStatus(supabase");
     expect(source).toContain('row.status === "delivered"');

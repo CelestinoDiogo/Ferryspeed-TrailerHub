@@ -21,6 +21,7 @@ import {
 } from "@/lib/operational-readiness";
 import {
   EXPORT_ACTIVE_STATUS_QUERY_VALUES,
+  buildActiveDeliveryStatusByTrailerId,
   buildActiveExportStatusByTrailerId,
   isTrailerEligibleForCompoundViews,
 } from "@/lib/export-allocation";
@@ -583,14 +584,17 @@ export default function CompoundPage() {
             .limit(1000),
         ]);
 
-        const { trailersData, bookingsData, exportAllocationsData } = reportData;
+        const { trailersData, bookingsData, offCompoundDeliveriesData, exportAllocationsData } = reportData;
 
         const statusByTrailerId = buildActiveExportStatusByTrailerId(
           ((exportAllocationsData ?? []) as Array<{ trailer_id?: string | null; status?: string | null; updated_at?: string | null }>),
         );
+        const deliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(
+          ((offCompoundDeliveriesData ?? []) as Array<{ trailer_id?: string | null; status?: string | null }>),
+        );
 
         const visibleTrailers = ((trailersData ?? []) as TrailerRecord[]).filter((trailer) =>
-          isTrailerEligibleForCompoundViews(trailer, statusByTrailerId.get(trailer.id)),
+          isTrailerEligibleForCompoundViews(trailer, statusByTrailerId.get(trailer.id), deliveryStatusByTrailerId.get(trailer.id)),
         );
 
         setTrailers(visibleTrailers);

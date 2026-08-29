@@ -1,6 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
-import type { ExportAllocationRecord } from "@/lib/export-allocation";
+import {
+  DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES,
+  type ExportAllocationRecord,
+} from "@/lib/export-allocation";
 import { getVesselOperationReport } from "@/lib/vessel-report";
 
 export type ReportSupabase = SupabaseClient<Database>;
@@ -118,6 +121,7 @@ export async function loadCompoundReportData(
   const [
     { data: trailersData, error: trailersError },
     { data: bookingsData, error: bookingsError },
+    { data: offCompoundDeliveriesData, error: offCompoundDeliveriesError },
     { data: exportAllocationsData, error: exportAllocationsError },
   ] = await Promise.all([
     supabase
@@ -136,6 +140,10 @@ export async function loadCompoundReportData(
       .not("status", "in", '("collected","cancelled")')
       .gte("delivery_date", todayKey),
     supabase
+      .from("delivery_bookings")
+      .select("trailer_id, status")
+      .in("status", [...DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES]),
+    supabase
       .from("export_allocations")
       .select("trailer_id, status, updated_at")
       .in("status", [...exportActiveStatuses]),
@@ -149,6 +157,10 @@ export async function loadCompoundReportData(
     throw new Error(bookingsError.message || "Unable to load compound deliveries.");
   }
 
+  if (offCompoundDeliveriesError) {
+    throw new Error(offCompoundDeliveriesError.message || "Unable to load off-compound deliveries.");
+  }
+
   if (exportAllocationsError) {
     throw new Error(exportAllocationsError.message || "Unable to load export allocation status for compound report.");
   }
@@ -156,6 +168,7 @@ export async function loadCompoundReportData(
   return {
     trailersData: (trailersData ?? []) as Array<Record<string, unknown>>,
     bookingsData: (bookingsData ?? []) as Array<Record<string, unknown>>,
+    offCompoundDeliveriesData: (offCompoundDeliveriesData ?? []) as Array<Record<string, unknown>>,
     exportAllocationsData: (exportAllocationsData ?? []) as Array<Record<string, unknown>>,
   };
 }
@@ -252,7 +265,7 @@ export type OperationsCommandCentreVesselTrailerRow = {
 };
 
 export async function loadOperationsCommandCentreData(supabase: ReportSupabase) {
-  const [{ data: trailersData, error: trailersError }, { data: vesselOperationsData, error: vesselOperationsError }, { data: vesselTrailersData, error: vesselTrailersError }, exportAllocations] = await Promise.all([
+  const [{ data: trailersData, error: trailersError }, { data: vesselOperationsData, error: vesselOperationsError }, { data: vesselTrailersData, error: vesselTrailersError }, exportAllocations, { data: deliveryBookingsData, error: deliveryBookingsError }] = await Promise.all([
     supabase
       .from("trailers")
       .select(
@@ -269,6 +282,10 @@ export async function loadOperationsCommandCentreData(supabase: ReportSupabase) 
       )
       .order("created_at", { ascending: false }),
     loadExportAllocationsForReport(supabase),
+    supabase
+      .from("delivery_bookings")
+      .select("trailer_id, status")
+      .in("status", [...DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES]),
   ]);
 
   if (trailersError) {
@@ -283,10 +300,15 @@ export async function loadOperationsCommandCentreData(supabase: ReportSupabase) 
     throw new Error(vesselTrailersError.message || "Unable to load vessel operation trailers for operations command centre.");
   }
 
+  if (deliveryBookingsError) {
+    throw new Error(deliveryBookingsError.message || "Unable to load delivery status for operations command centre.");
+  }
+
   return {
     trailers: (trailersData ?? []) as OperationsCommandCentreTrailerRow[],
     vesselOperations: (vesselOperationsData ?? []) as OperationsCommandCentreVesselOperationRow[],
     vesselTrailers: (vesselTrailersData ?? []) as OperationsCommandCentreVesselTrailerRow[],
     exportAllocations,
+    deliveryBookings: (deliveryBookingsData ?? []) as Array<{ trailer_id: string | null; status: string | null }>,
   };
 }

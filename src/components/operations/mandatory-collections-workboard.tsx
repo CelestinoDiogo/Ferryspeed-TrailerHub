@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabase";
 import { canPerformAction } from "@/lib/auth/permissions";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
 import { advanceExportAllocationStatus } from "@/lib/operations/export-lifecycle";
+import { advanceDeliveryBookingLifecycle } from "@/lib/operations/delivery-lifecycle";
 import {
   deriveMandatoryCollections,
   type DeliveryCollectionSourceRow,
@@ -142,18 +143,12 @@ export function MandatoryCollectionsWorkboard() {
     setError(null);
     try {
       if (row.status === "delivered") {
-        const now = new Date().toISOString();
-        const { error: promoteError } = await supabase
-          .from("delivery_bookings")
-          .update({
-            status: "waiting_collection",
-            waiting_collection_since: row.waiting_collection_since ?? now,
-            delivered_at: row.delivered_at ?? now,
-            updated_at: now,
-          })
-          .eq("id", row.id)
-          .eq("status", "delivered");
-        if (promoteError) throw promoteError;
+        await advanceDeliveryBookingLifecycle(supabase, {
+          bookingId: row.id,
+          expectedCurrentStatus: "delivered",
+          targetStatus: "waiting_collection",
+          performedBy: await operatorName(),
+        });
       }
 
       const { error: actionError } = await supabase.rpc("complete_delivery_customer_collection", {

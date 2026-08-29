@@ -70,6 +70,14 @@ describe("canonical Stock Check expected stock", () => {
     expect(isCanonicalStockCheckExpectedTrailer(trailer(), "completed")).toBe(true);
   });
 
+  it("O: excludes Delivery off-compound statuses from Stock Check expected inventory", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), null, "on_delivery")).toBe(false);
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), null, "delivered")).toBe(false);
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), null, "waiting_collection")).toBe(false);
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), null, "scheduled")).toBe(true);
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), null, "ready")).toBe(true);
+  });
+
   it("does not treat a stale position alone as presence", () => {
     expect(isCanonicalStockCheckExpectedTrailer(trailer({ compound_position: "BAY 4" }))).toBe(false);
   });

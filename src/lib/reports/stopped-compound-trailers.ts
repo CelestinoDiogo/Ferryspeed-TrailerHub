@@ -160,6 +160,7 @@ export const buildStoppedCompoundTrailers = (
   options: {
     now?: Date | string;
     exportStatusByTrailerId?: Map<string, ExportAllocationStatus>;
+    deliveryStatusByTrailerId?: Map<string, string>;
     activityRows?: CompoundMovementActivityInput[];
     jobsByTrailerId?: Map<string, string>;
   } = {},
@@ -181,7 +182,8 @@ export const buildStoppedCompoundTrailers = (
 
   for (const trailer of trailers) {
     const exportStatus = options.exportStatusByTrailerId?.get(trailer.id) ?? null;
-    if (!isTrailerPresentInCompoundInventory(trailer, exportStatus)) {
+    const deliveryStatus = options.deliveryStatusByTrailerId?.get(trailer.id) ?? null;
+    if (!isTrailerPresentInCompoundInventory(trailer, exportStatus, deliveryStatus)) {
       continue;
     }
 

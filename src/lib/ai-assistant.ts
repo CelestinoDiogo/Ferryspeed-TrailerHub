@@ -3,7 +3,7 @@ import { completeChat, isOpenAiConfigured } from "@/lib/ai/openai-client";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadTrailerOperationalProfile, type TrailerOperationalProfile } from "@/lib/operations/trailer-operational-engine";
-import { buildActiveExportStatusByTrailerId, isExportAllocationOverdue, isTrailerEligibleForCompoundViews, isTrailerPresentInCompoundInventory, normalizeExportAllocationRecord, type ExportAllocationRecord } from "@/lib/export-allocation";
+import { buildActiveDeliveryStatusByTrailerId, buildActiveExportStatusByTrailerId, DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES, isTrailerEligibleForCompoundViews, isTrailerPresentInCompoundInventory, normalizeExportAllocationRecord, type ExportAllocationRecord } from "@/lib/export-allocation";
 import { getTrailerCurrentLocationLabel } from "@/lib/trailer-location";
 import { getLocalDateKey } from "@/lib/operational-readiness";
 import { isVesselOperationScheduledOnLocalDate } from "@/lib/vessel-operations";
@@ -451,6 +451,19 @@ const fetchActiveExportStatusByTrailerId = async (supabase: SupabaseClient<Datab
   return buildActiveExportStatusByTrailerId(allocations.filter((row) => row.status !== "completed" && row.status !== "cancelled"));
 };
 
+const fetchActiveDeliveryStatusByTrailerId = async (supabase: SupabaseClient<Database>) => {
+  const { data, error } = await supabase
+    .from("delivery_bookings")
+    .select("trailer_id, status")
+    .in("status", [...DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES]);
+
+  if (error) {
+    throw error;
+  }
+
+  return buildActiveDeliveryStatusByTrailerId(data ?? []);
+};
+
 const fetchOperationalKpis = async (supabase: SupabaseClient<Database>, date: string) => {
   const [
     { data: trailersData, error: trailersError },
@@ -459,6 +472,7 @@ const fetchOperationalKpis = async (supabase: SupabaseClient<Database>, date: st
     { data: vesselData, error: vesselError },
     { data: vesselTrailerData, error: vesselTrailerError },
     occupancyResult,
+    { data: deliveryBookingsData, error: deliveryError },
   ] = await Promise.all([
     supabase
       .from("trailers")
@@ -476,6 +490,10 @@ const fetchOperationalKpis = async (supabase: SupabaseClient<Database>, date: st
       .from("vessel_operation_trailers")
       .select("id, vessel_operation_id, arrival_status, inspection_completed_at, has_damage, has_temperature_alert"),
     supabase.rpc("get_compound_occupancy" as never),
+    supabase
+      .from("delivery_bookings")
+      .select("trailer_id, status")
+      .in("status", [...DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES]),
   ]);
 
   if (trailersError) throw trailersError;
@@ -484,13 +502,15 @@ const fetchOperationalKpis = async (supabase: SupabaseClient<Database>, date: st
   if (vesselError) throw vesselError;
   if (vesselTrailerError) throw vesselTrailerError;
   if (occupancyResult.error) throw occupancyResult.error;
+  if (deliveryError) throw deliveryError;
 
   const trailers = (trailersData ?? []) as TrailerRow[];
   const allocations = ((exportAllocationsData ?? []) as ExportAllocationRecord[]).map((row) => normalizeExportAllocationRecord(row));
   const activeExportAllocations = allocations.filter((item) => item.status !== "completed" && item.status !== "cancelled");
   const activeExportStatusByTrailerId = buildActiveExportStatusByTrailerId(activeExportAllocations);
-  const compoundTrailers = trailers.filter((trailer) => trailer.is_local !== true && isTrailerEligibleForCompoundViews(trailer, activeExportStatusByTrailerId.get(trailer.id)));
-  const compoundInventoryTrailers = compoundTrailers.filter((trailer) => isTrailerPresentInCompoundInventory(trailer, activeExportStatusByTrailerId.get(trailer.id)));
+  const activeDeliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(deliveryBookingsData ?? []);
+  const compoundTrailers = trailers.filter((trailer) => trailer.is_local !== true && isTrailerEligibleForCompoundViews(trailer, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)));
+  const compoundInventoryTrailers = compoundTrailers.filter((trailer) => isTrailerPresentInCompoundInventory(trailer, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)));
 
   const normalizedLoadStatus = (value?: string | null) => value?.trim().toLowerCase();
   const trailersWithActiveExportAllocation = new Set(
@@ -541,6 +561,7 @@ const fetchOperationsSummaryData = async (supabase: SupabaseClient<Database>, da
     { data: vesselData, error: vesselError },
     { data: vesselTrailerData, error: vesselTrailerError },
     occupancyResult,
+    { data: deliveryBookingsData, error: deliveryError },
   ] = await Promise.all([
     supabase
       .from("trailers")
@@ -558,6 +579,10 @@ const fetchOperationsSummaryData = async (supabase: SupabaseClient<Database>, da
       .from("vessel_operation_trailers")
       .select("vessel_operation_id, arrival_status, inspection_started_at, inspection_completed_at, has_damage, has_temperature_alert"),
     supabase.rpc("get_compound_occupancy" as never),
+    supabase
+      .from("delivery_bookings")
+      .select("trailer_id, status")
+      .in("status", [...DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES]),
   ]);
 
   if (trailersError) throw trailersError;
@@ -566,6 +591,7 @@ const fetchOperationsSummaryData = async (supabase: SupabaseClient<Database>, da
   if (vesselError) throw vesselError;
   if (vesselTrailerError) throw vesselTrailerError;
   if (occupancyResult.error) throw occupancyResult.error;
+  if (deliveryError) throw deliveryError;
 
   const trailers = (trailersData ?? []) as Array<Pick<TrailerRow, "id" | "load_status" | "arrival_date" | "departure_date" | "compound_position" | "is_local">>;
   const allocations = ((exportAllocationsData ?? []) as ExportAllocationRecord[]).map((row) => normalizeExportAllocationRecord(row));
@@ -574,8 +600,9 @@ const fetchOperationsSummaryData = async (supabase: SupabaseClient<Database>, da
 
   const activeExportAllocations = allocations.filter((item) => item.status !== "completed" && item.status !== "cancelled");
   const activeExportStatusByTrailerId = buildActiveExportStatusByTrailerId(activeExportAllocations);
-  const compoundTrailers = trailers.filter((trailer) => trailer.is_local !== true && isTrailerEligibleForCompoundViews(trailer as TrailerRow, activeExportStatusByTrailerId.get(trailer.id)));
-  const compoundInventoryTrailers = compoundTrailers.filter((trailer) => isTrailerPresentInCompoundInventory(trailer as TrailerRow, activeExportStatusByTrailerId.get(trailer.id)));
+  const activeDeliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(deliveryBookingsData ?? []);
+  const compoundTrailers = trailers.filter((trailer) => trailer.is_local !== true && isTrailerEligibleForCompoundViews(trailer as TrailerRow, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)));
+  const compoundInventoryTrailers = compoundTrailers.filter((trailer) => isTrailerPresentInCompoundInventory(trailer as TrailerRow, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)));
 
   const normalizedLoadStatus = (value?: string | null) => value?.trim().toLowerCase();
   const trailersWithActiveExportAllocation = new Set(
@@ -771,7 +798,10 @@ async function queryLatestInspection(supabase: SupabaseClient<Database>, trailer
 }
 
 async function queryCompound(supabase: SupabaseClient<Database>, limit: number, onlyEmpty?: boolean, onlyLoaded?: boolean) {
-  const activeExportStatusByTrailerId = await fetchActiveExportStatusByTrailerId(supabase);
+  const [activeExportStatusByTrailerId, activeDeliveryStatusByTrailerId] = await Promise.all([
+    fetchActiveExportStatusByTrailerId(supabase),
+    fetchActiveDeliveryStatusByTrailerId(supabase),
+  ]);
   const { data, error } = await supabase
     .from("trailers")
     .select("id, trailer_number, load_status, load_description, customer, consignee, container_number, compound_position, arrival_date, departure_date, trailer_source, external_company, external_reference, is_local, operational_status")
@@ -784,8 +814,8 @@ async function queryCompound(supabase: SupabaseClient<Database>, limit: number, 
   }
 
   const trailers = (data ?? []) as TrailerRow[];
-  const compoundTrailers = trailers.filter((trailer) => trailer.is_local !== true && isTrailerEligibleForCompoundViews(trailer, activeExportStatusByTrailerId.get(trailer.id)));
-  const compoundInventoryTrailers = compoundTrailers.filter((trailer) => isTrailerPresentInCompoundInventory(trailer, activeExportStatusByTrailerId.get(trailer.id)));
+  const compoundTrailers = trailers.filter((trailer) => trailer.is_local !== true && isTrailerEligibleForCompoundViews(trailer, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)));
+  const compoundInventoryTrailers = compoundTrailers.filter((trailer) => isTrailerPresentInCompoundInventory(trailer, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)));
   const filteredTrailers = (onlyEmpty
     ? compoundInventoryTrailers.filter((trailer) => (trailer.load_status ?? "").trim().toLowerCase() === "empty" && !activeExportStatusByTrailerId.has(trailer.id))
     : onlyLoaded

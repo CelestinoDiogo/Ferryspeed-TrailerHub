@@ -21,6 +21,7 @@ import {
 } from "@/lib/collection-aging";
 import { isDeliveryPendingMandatoryCollection } from "@/lib/mandatory-collections";
 import {
+  buildActiveDeliveryStatusByTrailerId,
   buildActiveExportStatusByTrailerId,
   isExportAllocationActive,
   isExportAllocationOverdue,
@@ -491,7 +492,7 @@ export function TrailerDashboard() {
             supabase
               .from("delivery_bookings")
               .select("id, trailer_id, status, delivery_date, delivered_at, waiting_collection_since, collection_due_date, collected_at, trailers(trailer_number)")
-              .in("status", ["waiting_collection", "delivered"]),
+              .in("status", ["on_delivery", "waiting_collection", "delivered"]),
             supabase
               .from("export_allocations")
               .select("id, trailer_id, status, expected_return_at, shipped_at, updated_at"),
@@ -544,8 +545,11 @@ export function TrailerDashboard() {
         const activeExportAllocations = exportAllocations.filter((item) => isExportAllocationActive(item.status));
         setActiveExportAllocationsCount(activeExportAllocations.length);
         const activeExportStatusByTrailerId = buildActiveExportStatusByTrailerId(activeExportAllocations);
+        const activeDeliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(
+          ((waitingData ?? []) as Array<{ trailer_id?: string | null; status?: string | null }>),
+        );
         const visibleTrailers = trailers.filter((trailer) =>
-          trailer.is_local === true || isTrailerEligibleForCompoundViews(trailer, activeExportStatusByTrailerId.get(trailer.id)),
+          trailer.is_local === true || isTrailerEligibleForCompoundViews(trailer, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)),
         );
         setTrailers(visibleTrailers);
 
@@ -557,10 +561,11 @@ export function TrailerDashboard() {
         const localTrailers = activeTrailers.filter((item) => item.is_local === true);
         const compoundTrailers = activeTrailers.filter((item) => item.is_local !== true);
         const compoundInventoryTrailers = compoundTrailers.filter((item) =>
-          isTrailerPresentInCompoundInventory(item, activeExportStatusByTrailerId.get(item.id)),
+          isTrailerPresentInCompoundInventory(item, activeExportStatusByTrailerId.get(item.id), activeDeliveryStatusByTrailerId.get(item.id)),
         );
         const stoppedTrailers = buildStoppedCompoundTrailers(compoundInventoryTrailers, {
           exportStatusByTrailerId: activeExportStatusByTrailerId,
+          deliveryStatusByTrailerId: activeDeliveryStatusByTrailerId,
         });
         setStoppedTrailersCount(stoppedTrailers.length);
 

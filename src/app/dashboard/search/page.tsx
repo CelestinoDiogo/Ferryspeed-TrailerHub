@@ -19,6 +19,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import { getTrailerCurrentLocationLabel } from "@/lib/trailer-location";
 import {
+  buildActiveDeliveryStatusByTrailerId,
   EXPORT_ACTIVE_STATUS_QUERY_VALUES,
   getExportAllocationStatusLabel,
   isTrailerPresentInCompoundInventory,
@@ -47,6 +48,7 @@ type TrailerRecord = {
   external_reference?: string | null;
   is_local?: boolean | null;
   operational_status?: string | null;
+  active_delivery_status?: string | null;
   active_export_allocation?: {
     id: string;
     status: ExportAllocationStatus;
@@ -467,9 +469,11 @@ function DashboardSearchPageContent() {
           });
         });
 
+        const deliveryStatusByTrailer = buildActiveDeliveryStatusByTrailerId(deliveryRows);
         const enrichedTrailers = ((trailerData ?? []) as TrailerRecord[]).map((item) => ({
           ...item,
           active_export_allocation: exportByTrailer.get(item.id) ?? null,
+          active_delivery_status: deliveryStatusByTrailer.get(item.id) ?? null,
         }));
 
         setTrailers(enrichedTrailers);
@@ -747,7 +751,7 @@ function DashboardSearchPageContent() {
 
       if (activeFilter === "compound") {
         filteredTrailers = trailers.filter((item) =>
-          isTrailerPresentInCompoundInventory(item, item.active_export_allocation?.status ?? null),
+          isTrailerPresentInCompoundInventory(item, item.active_export_allocation?.status ?? null, item.active_delivery_status ?? null),
         );
         groupTitle = "Active trailers in compound";
         groupDescription = "Current trailers physically present in Compound";

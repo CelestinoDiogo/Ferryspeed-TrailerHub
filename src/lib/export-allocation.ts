@@ -99,8 +99,20 @@ export const EXPORT_OFF_COMPOUND_STATUSES: ReadonlySet<ExportAllocationStatus> =
     "collected_loaded",
   ]);
 
+export const DELIVERY_OFF_COMPOUND_STATUSES: ReadonlySet<string> = new Set([
+  "on_delivery",
+  "delivered",
+  "waiting_collection",
+]);
+
+export const DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES = [
+  "on_delivery",
+  "delivered",
+  "waiting_collection",
+] as const;
+
 export const CANONICAL_COMPOUND_PRESENCE_RULE =
-  "departure_date IS NULL AND is_local IS NOT TRUE AND valid P01-P50 bay AND active export status is not delivered_empty/waiting_loading/collected_loaded. completed is historical and does not by itself prove physical absence.";
+  "departure_date IS NULL AND is_local IS NOT TRUE AND valid P01-P50 bay AND active export status is not delivered_empty/waiting_loading/collected_loaded AND active delivery status is not on_delivery/delivered/waiting_collection. completed/collected are historical and do not by themselves prove physical absence.";
 
 export const EXPORT_ACTIVE_STATUS_QUERY_VALUES = [
   "allocated",
@@ -353,12 +365,14 @@ export type TrailerAvailabilityInput = {
   operational_status?: string | null;
   is_local?: boolean | null;
   compound_position?: string | null;
+  activeDeliveryStatus?: string | null;
 };
 
 export type ExportAvailabilityCommitment = {
   hasActiveAllocation?: boolean | null;
   hasActiveDelivery?: boolean | null;
   activeExportStatus?: string | null;
+  activeDeliveryStatus?: string | null;
 };
 
 const normalizeText = (value?: string | null) =>
@@ -394,6 +408,44 @@ export function isExportAllocationOffCompoundStatus(
 
   return EXPORT_OFF_COMPOUND_STATUSES.has(normalizeExportAllocationStatus(raw));
 }
+
+export function isDeliveryOffCompoundStatus(status?: string | null): boolean {
+  const raw = (status ?? "").trim().toLowerCase();
+  if (!raw) {
+    return false;
+  }
+
+  return DELIVERY_OFF_COMPOUND_STATUSES.has(raw);
+}
+
+export function buildActiveDeliveryStatusByTrailerId(
+  bookings: Array<{ trailer_id?: string | null; status?: string | null }>,
+) {
+  const statusByTrailerId = new Map<string, string>();
+
+  for (const booking of bookings) {
+    if (!booking.trailer_id || !booking.status) {
+      continue;
+    }
+
+    const normalized = booking.status.trim().toLowerCase();
+    const current = statusByTrailerId.get(booking.trailer_id);
+    if (isDeliveryOffCompoundStatus(normalized)) {
+      statusByTrailerId.set(booking.trailer_id, normalized);
+      continue;
+    }
+    if (!current) {
+      statusByTrailerId.set(booking.trailer_id, normalized);
+    }
+  }
+
+  return statusByTrailerId;
+}
+
+const resolveDeliveryOffCompoundStatus = (
+  trailer: TrailerAvailabilityInput,
+  activeDeliveryStatus?: string | null,
+) => activeDeliveryStatus ?? trailer.activeDeliveryStatus ?? null;
 
 export function isTrailerAvailableForExportAllocation(
   trailer: TrailerAvailabilityInput,
@@ -453,10 +505,11 @@ export function isTrailerAvailableForNewExportAllocation(
 export function isTrailerPresentInCompoundInventory(
   trailer: TrailerAvailabilityInput,
   activeExportStatus?: ExportAllocationStatus | string | null,
+  activeDeliveryStatus?: string | null,
 ): boolean {
   const hasCompoundPosition = Boolean(normalizeCompoundPosition(trailer.compound_position));
 
-  if (!isTrailerEligibleForCompoundViews(trailer, activeExportStatus) || !hasCompoundPosition) {
+  if (!isTrailerEligibleForCompoundViews(trailer, activeExportStatus, activeDeliveryStatus) || !hasCompoundPosition) {
     return false;
   }
 
@@ -466,6 +519,7 @@ export function isTrailerPresentInCompoundInventory(
 export function isTrailerEligibleForCompoundViews(
   trailer: TrailerAvailabilityInput,
   activeExportStatus?: ExportAllocationStatus | string | null,
+  activeDeliveryStatus?: string | null,
 ): boolean {
   const isActive = !trailer.departure_date || trailer.departure_date.trim() === "";
   const inCompoundLane = trailer.is_local !== true;
@@ -475,6 +529,10 @@ export function isTrailerEligibleForCompoundViews(
   }
 
   if (isExportAllocationOffCompoundStatus(activeExportStatus)) {
+    return false;
+  }
+
+  if (isDeliveryOffCompoundStatus(resolveDeliveryOffCompoundStatus(trailer, activeDeliveryStatus))) {
     return false;
   }
 

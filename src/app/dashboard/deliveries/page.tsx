@@ -35,6 +35,7 @@ import {
   type EscortFilter,
 } from "@/lib/operations/escort-flags";
 import { EscortBadge, EscortFilterButtons } from "@/components/operations/escort-flag-controls";
+import { advanceDeliveryBookingLifecycle, isDeliveryLifecycleAdvance } from "@/lib/operations/delivery-lifecycle";
 
 type DeliveryBooking = {
   id: string;
@@ -268,6 +269,32 @@ function DeliveriesPageContent() {
           })
         : booking.delivered_with_escort ?? false;
 
+      if (isDeliveryLifecycleAdvance(currentStatus, newStatus)) {
+        const { data: authData } = await supabase.auth.getUser();
+        const updated = await advanceDeliveryBookingLifecycle(supabase, {
+          bookingId,
+          expectedCurrentStatus: currentStatus,
+          targetStatus: newStatus,
+          performedBy: authData.user?.email ?? authData.user?.id ?? null,
+          deliveredWithEscort: newStatus === "delivered" ? deliveredWithEscort : null,
+        });
+        setBookings((prev) =>
+          prev.map((b) =>
+            b.id === bookingId
+              ? {
+                  ...b,
+                  status: updated.status,
+                  delivered_at: updated.delivered_at,
+                  waiting_collection_since: updated.waiting_collection_since,
+                  delivered_with_escort: updated.delivered_with_escort,
+                }
+              : b
+          )
+        );
+        setNotice(`Booking moved to ${statusLabel(updated.status)}.`);
+        return;
+      }
+
       const { error: updateError } = await supabase
         .from("delivery_bookings")
         .update({
@@ -279,7 +306,6 @@ function DeliveriesPageContent() {
 
       if (updateError) throw updateError;
 
-      // Create trailer event
       const eventDescription = `Delivery status changed from ${statusLabel(currentStatus)} to ${statusLabel(newStatus)}.`;
       const { error: eventError } = await supabase
         .from("trailer_events")
@@ -302,10 +328,8 @@ function DeliveriesPageContent() {
           hint: eventError.hint,
           code: eventError.code,
         });
-        // Don't fail the status change if event creation fails
       }
 
-      // Update local state
       setBookings((prev) =>
         prev.map((b) =>
           b.id === bookingId ? { ...b, status: newStatus } : b

@@ -865,6 +865,16 @@ export type Database = {
           occurred_at: string;
         }[];
       };
+      advance_delivery_booking_lifecycle: {
+        Args: {
+          p_booking_id: string;
+          p_expected_current_status: string;
+          p_target_status: string;
+          p_performed_by?: string | null;
+          p_delivered_with_escort?: boolean | null;
+        };
+        Returns: Database["public"]["Tables"]["delivery_bookings"]["Row"];
+      };
       complete_delivery_customer_collection: {
         Args: {
           p_booking_id: string;

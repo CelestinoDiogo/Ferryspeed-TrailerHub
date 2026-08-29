@@ -111,6 +111,17 @@ describe("normalizeTrailerCurrentOperationalState", () => {
     expect(result.reason).toBe("returned_to_compound");
   });
 
+  it("does not treat leftover In Compound as presence truth for an off-compound Delivery", () => {
+    const result = normalizeTrailerCurrentOperationalState({
+      ...present,
+      operational_status: IN_COMPOUND_OPERATIONAL_STATUS,
+      activeDeliveryStatus: "delivered",
+    });
+
+    expect(result.operational_status).toBe("Waiting Collection");
+    expect(result.reason).toBe("delivery_off_compound");
+  });
+
   it("no-position Main trailer may remain Awaiting Position", () => {
     const result = normalizeTrailerCurrentOperationalState({
       departure_date: null,

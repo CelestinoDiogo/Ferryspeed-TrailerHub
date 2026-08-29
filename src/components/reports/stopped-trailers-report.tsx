@@ -10,6 +10,7 @@ import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
 import { DELIVERY_BOOKING_RELEASE_STATUS_QUERY } from "@/lib/delivery-booking-availability";
 import {
+  buildActiveDeliveryStatusByTrailerId,
   buildActiveExportStatusByTrailerId,
   isExportAllocationActive,
   normalizeExportAllocationRecord,
@@ -90,6 +91,7 @@ export function StoppedTrailersReport() {
         const exportAllocations = ((exportRows ?? []) as ExportAllocationRecord[]).map((row) => normalizeExportAllocationRecord(row));
         const activeExportAllocations = exportAllocations.filter((item) => isExportAllocationActive(item.status));
         const exportStatusByTrailerId = buildActiveExportStatusByTrailerId(activeExportAllocations);
+        const deliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(bookingRows ?? []);
 
         const jobsByTrailerId = new Map<string, string>();
         for (const booking of bookingRows ?? []) {
@@ -114,6 +116,7 @@ export function StoppedTrailersReport() {
         setRecords(
           buildStoppedCompoundTrailers(trailerRows ?? [], {
             exportStatusByTrailerId,
+            deliveryStatusByTrailerId,
             activityRows: activityRows ?? [],
             jobsByTrailerId,
           }),

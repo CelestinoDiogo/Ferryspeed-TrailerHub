@@ -212,17 +212,40 @@ const createMockSupabase = (input: CreateMockInput) => {
 
   const trailerEventsInsert = vi.fn(async () => ({ error: null }));
   const rpc = vi.fn(async (functionName: string, args: Record<string, unknown>) => {
-    if (functionName !== "complete_delivery_customer_collection") {
-      throw new Error(`Unexpected RPC: ${functionName}`);
+    if (functionName === "complete_delivery_customer_collection") {
+      const booking = bookings.find((row) => row.id === args.p_booking_id);
+      if (!booking) {
+        return { data: null, error: { message: "not found" } };
+      }
+
+      const updated = { ...booking, status: "collected", collected_at: "2026-08-12T09:00:00.000Z" };
+      return { data: updated, error: null };
     }
 
-    const booking = bookings.find((row) => row.id === args.p_booking_id);
-    if (!booking) {
-      return { data: null, error: { message: "not found" } };
+    if (functionName === "advance_delivery_booking_lifecycle") {
+      const booking = bookings.find((row) => row.id === args.p_booking_id);
+      if (!booking) {
+        return { data: null, error: { message: "not found" } };
+      }
+
+      const target = String(args.p_target_status);
+      const updated = {
+        ...booking,
+        status: target,
+        delivered_at: target === "delivered" ? (booking.delivered_at ?? "2026-08-11T12:00:00.000Z") : booking.delivered_at,
+        waiting_collection_since:
+          target === "waiting_collection"
+            ? (booking.waiting_collection_since ?? "2026-08-11T12:00:00.000Z")
+            : booking.waiting_collection_since,
+        delivered_with_escort:
+          typeof args.p_delivered_with_escort === "boolean" ? args.p_delivered_with_escort : booking.delivered_with_escort,
+      };
+      const index = bookings.findIndex((row) => row.id === booking.id);
+      bookings[index] = updated;
+      return { data: updated, error: null };
     }
 
-    const updated = { ...booking, status: "collected", collected_at: "2026-08-12T09:00:00.000Z" };
-    return { data: updated, error: null };
+    throw new Error(`Unexpected RPC: ${functionName}`);
   });
 
   const supabase = {
@@ -608,7 +631,7 @@ describe("driver mobile service", () => {
       collected_temperature_c: null,
     };
 
-    const { supabase, updateState, trailerEventsInsert } = createMockSupabase({
+    const { supabase, updateState, trailerEventsInsert, rpc } = createMockSupabase({
       driver,
       bookings: [booking],
       trailers: [{ id: "trailer-a", trailer_number: "FS1001" }],
@@ -622,13 +645,16 @@ describe("driver mobile service", () => {
       temperatureC: 1.2,
     });
 
-    expect(updateState.driverId).toBe("driver-a");
-    expect(updateState.id).toBe("booking-a");
-    expect(updateState.patch?.collected_temperature_c).toBe(1.2);
-    expect(updateState.patch?.collected_at).toBeUndefined();
+    expect(rpc).toHaveBeenCalledWith("advance_delivery_booking_lifecycle", expect.objectContaining({
+      p_booking_id: "booking-a",
+      p_expected_current_status: "scheduled",
+      p_target_status: "on_delivery",
+    }));
+    expect(updateState.patch).toBeNull();
     expect(updated.status).toBe("on_delivery");
     expect(updated.collected_at).toBeNull();
-    expect(trailerEventsInsert).toHaveBeenCalledTimes(1);
+    expect(trailerEventsInsert).not.toHaveBeenCalled();
+    expect(createTrailerActivity).toHaveBeenCalled();
   });
 
   it("closes a waiting collection task when collected and records history", async () => {
@@ -814,7 +840,7 @@ describe("driver mobile service", () => {
     expect(updated.status).toBe("on_delivery");
     expect(updated.driver_acknowledged_at).toEqual(expect.any(String));
     expect(updated.collected_at).toBeNull();
-    expect(trailerEventsInsert).toHaveBeenCalledTimes(2);
+    expect(trailerEventsInsert).toHaveBeenCalledTimes(1);
   });
 
   it("treats repeated collected and delivered taps as idempotent without extra history", async () => {
@@ -1052,7 +1078,7 @@ describe("driver mobile service", () => {
       collected_temperature_c: null,
     };
 
-    const { supabase, updateState } = createMockSupabase({
+    const { supabase, rpc } = createMockSupabase({
       driver,
       bookings: [booking],
       trailers: [{ id: "trailer-a", trailer_number: "FS1001" }],
@@ -1066,9 +1092,11 @@ describe("driver mobile service", () => {
     });
 
     expect(updated.status).toBe("delivered");
-    expect(updateState.patch).toEqual(expect.objectContaining({
-      status: "delivered",
-      delivered_with_escort: true,
+    expect(rpc).toHaveBeenCalledWith("advance_delivery_booking_lifecycle", expect.objectContaining({
+      p_booking_id: "booking-escort",
+      p_expected_current_status: "on_delivery",
+      p_target_status: "delivered",
+      p_delivered_with_escort: true,
     }));
   });
 });

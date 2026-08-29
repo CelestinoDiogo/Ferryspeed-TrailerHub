@@ -122,6 +122,13 @@ describe("Trailer Request available trailers", () => {
 
   it("blocks Delivery Booked, departed, Local, and off-compound trailers", () => {
     expect(isTrailerShownOnTrailerRequestAvailableBoard(compoundTrailer, { hasActiveDelivery: true })).toBe(false);
+    expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "delivered")).toBe(false);
+    expect(
+      isTrailerShownOnTrailerRequestAvailableBoard(compoundTrailer, {
+        hasActiveDelivery: true,
+        activeDeliveryStatus: "delivered",
+      }),
+    ).toBe(false);
     expect(isTrailerShownOnTrailerRequestAvailableBoard({ ...compoundTrailer, departure_date: "2026-08-20" }, {})).toBe(false);
     expect(isTrailerShownOnTrailerRequestAvailableBoard({ ...compoundTrailer, is_local: true }, {})).toBe(false);
     expect(isTrailerShownOnTrailerRequestAvailableBoard({ ...compoundTrailer, compound_position: null }, {})).toBe(false);

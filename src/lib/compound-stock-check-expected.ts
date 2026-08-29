@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import {
+  buildActiveDeliveryStatusByTrailerId,
   buildActiveExportStatusByTrailerId,
   EXPORT_ACTIVE_STATUSES,
   isTrailerPresentInCompoundInventory,
@@ -63,11 +64,12 @@ export const shouldOfferStartStockCheck = ({
 }) => !isLoading && !openStockCheck && !pageError;
 
 export const STOCK_CHECK_EXPECTED_PREDICATE =
-  "isTrailerPresentInCompoundInventory: no departure_date, is_local !== true, valid P01-P50 position, export status not delivered_empty/waiting_loading/collected_loaded. ALLOCATED and completed-with-bay remain included.";
+  "isTrailerPresentInCompoundInventory: no departure_date, is_local !== true, valid P01-P50 position, export status not delivered_empty/waiting_loading/collected_loaded, delivery status not on_delivery/delivered/waiting_collection. ALLOCATED and completed-with-bay remain included.";
 
 export const isCanonicalStockCheckExpectedTrailer = (
   trailer: CanonicalStockCheckTrailer,
   activeExportStatus?: string | null,
+  activeDeliveryStatus?: string | null,
 ) =>
   isTrailerPresentInCompoundInventory(
     {
@@ -78,14 +80,20 @@ export const isCanonicalStockCheckExpectedTrailer = (
       operational_status: trailer.operational_status,
     },
     activeExportStatus,
+    activeDeliveryStatus,
   );
 
 export const filterCanonicalStockCheckExpectedTrailers = (
   trailers: CanonicalStockCheckTrailer[],
   exportStatusByTrailerId: Map<string, string | null | undefined>,
+  deliveryStatusByTrailerId?: Map<string, string | null | undefined>,
 ) =>
   trailers.filter((trailer) =>
-    isCanonicalStockCheckExpectedTrailer(trailer, exportStatusByTrailerId.get(trailer.id) ?? null),
+    isCanonicalStockCheckExpectedTrailer(
+      trailer,
+      exportStatusByTrailerId.get(trailer.id) ?? null,
+      deliveryStatusByTrailerId?.get(trailer.id) ?? null,
+    ),
   );
 
 export const selectStaleStockCheckExpectedItems = <
@@ -204,7 +212,7 @@ const fetchPaged = async <T,>(
 export async function loadCanonicalStockCheckExpectedTrailers(
   supabase: ReportSupabase,
 ): Promise<CanonicalStockCheckTrailer[]> {
-  const [trailers, allocations] = await Promise.all([
+  const [trailers, allocations, deliveries] = await Promise.all([
     fetchPaged((from, to) =>
       supabase
         .from("trailers")
@@ -218,10 +226,18 @@ export async function loadCanonicalStockCheckExpectedTrailers(
         .in("status", Array.from(EXPORT_ACTIVE_STATUSES))
         .range(from, to),
     ),
+    fetchPaged((from, to) =>
+      supabase
+        .from("delivery_bookings")
+        .select("trailer_id, status")
+        .in("status", ["on_delivery", "delivered", "waiting_collection"])
+        .range(from, to),
+    ),
   ]);
 
   const statusByTrailerId = buildActiveExportStatusByTrailerId(allocations);
-  return filterCanonicalStockCheckExpectedTrailers(trailers, statusByTrailerId);
+  const deliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(deliveries);
+  return filterCanonicalStockCheckExpectedTrailers(trailers, statusByTrailerId, deliveryStatusByTrailerId);
 }
 
 export async function syncOpenStockCheckExpectedStock(

@@ -14,6 +14,7 @@ import {
 import { calculateCollectionAging } from "@/lib/collection-aging";
 import { buildPriorityQueue, type OpsBooking, type OpsTrailer } from "@/lib/operations-centre-utils";
 import {
+  buildActiveDeliveryStatusByTrailerId,
   buildActiveExportStatusByTrailerId,
   isExportAllocationOverdue,
   isTrailerPresentInCompoundInventory,
@@ -241,10 +242,14 @@ export default function OperationsCentrePage() {
     () => buildActiveExportStatusByTrailerId(exportAllocations),
     [exportAllocations],
   );
+  const activeDeliveryStatusByTrailerId = useMemo(
+    () => buildActiveDeliveryStatusByTrailerId(bookings),
+    [bookings],
+  );
 
   const yardStatus: YardStatus = useMemo(() => {
     const activeTrailers = trailers.filter((t) =>
-      isTrailerPresentInCompoundInventory(t, activeExportStatusByTrailerId.get(t.id)),
+      isTrailerPresentInCompoundInventory(t, activeExportStatusByTrailerId.get(t.id), activeDeliveryStatusByTrailerId.get(t.id)),
     );
     const waitingCollections = collectionsPending.length;
 
@@ -296,7 +301,7 @@ export default function OperationsCentrePage() {
       needPreparation,
       attentionRequired: attentionRequired + collectionAttention,
     };
-  }, [activeExportStatusByTrailerId, trailers, todayDeliveries, todayKey, collectionsPending]);
+  }, [activeDeliveryStatusByTrailerId, activeExportStatusByTrailerId, trailers, todayDeliveries, todayKey, collectionsPending]);
 
   const driverPickList = useMemo(
     () => todayDeliveries.filter((b) => b.status !== "collected" && b.status !== "cancelled"),

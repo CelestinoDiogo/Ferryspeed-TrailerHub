@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import { calculateCollectionAging } from "@/lib/collection-aging";
 import {
+  buildActiveDeliveryStatusByTrailerId,
   buildActiveExportStatusByTrailerId,
   isExportAllocationActive,
   isExportAllocationOverdue,
@@ -56,6 +57,7 @@ type VesselTrailerRow = {
 };
 
 type DeliveryBookingRow = {
+  trailer_id?: string | null;
   customer: string | null;
   status: string;
   delivered_at: string | null;
@@ -197,7 +199,7 @@ export async function loadExecutiveDashboardReportData(
       .order("created_at", { ascending: false }),
     supabase
       .from("delivery_bookings")
-      .select("customer, status, delivered_at, waiting_collection_since, collection_due_date, delivery_date")
+      .select("id, trailer_id, customer, status, delivered_at, waiting_collection_since, collection_due_date, delivery_date")
       .order("delivery_date", { ascending: true }),
     supabase
       .from("compound_stock_checks")
@@ -261,11 +263,12 @@ export async function loadExecutiveDashboardReportData(
 
   const activeExportAllocations = exportAllocations.filter((item) => isExportAllocationActive(item.status));
   const activeExportStatusByTrailerId = buildActiveExportStatusByTrailerId(activeExportAllocations);
+  const activeDeliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(deliveryBookings);
   const activeTrailers = trailers.filter((trailer) => {
     const hasDeparture = Boolean(trailer.departure_date?.trim());
-    return !hasDeparture && (trailer.is_local === true || isTrailerEligibleForCompoundViews(trailer, activeExportStatusByTrailerId.get(trailer.id)));
+    return !hasDeparture && (trailer.is_local === true || isTrailerEligibleForCompoundViews(trailer, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)));
   });
-  const compoundTrailers = activeTrailers.filter((trailer) => trailer.is_local !== true && isTrailerPresentInCompoundInventory(trailer, activeExportStatusByTrailerId.get(trailer.id)));
+  const compoundTrailers = activeTrailers.filter((trailer) => trailer.is_local !== true && isTrailerPresentInCompoundInventory(trailer, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)));
 
   const compoundDwellHours = compoundTrailers.map((trailer) => hoursBetween(trailer.arrival_date ?? trailer.created_at, null));
   const averageCompoundDwellHours = compoundDwellHours.length ? compoundDwellHours.reduce((total, value) => total + value, 0) / compoundDwellHours.length : 0;

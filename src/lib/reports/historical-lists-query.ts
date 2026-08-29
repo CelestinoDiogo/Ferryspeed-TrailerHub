@@ -1,7 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import {
+  buildActiveDeliveryStatusByTrailerId,
   buildActiveExportStatusByTrailerId,
+  DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES,
   isTrailerPresentInCompoundInventory,
 } from "@/lib/export-allocation";
 import {
@@ -336,7 +338,7 @@ const loadCompoundEvents = async (supabase: ReportSupabase, range: HistoryDateRa
 };
 
 const loadCompoundSnapshot = async (supabase: ReportSupabase): Promise<HistoricalListRecord[]> => {
-  const [trailers, allocations] = await Promise.all([
+  const [trailers, allocations, deliveries] = await Promise.all([
     fetchAllPagedRows((from, to) =>
       supabase
         .from("trailers")
@@ -346,8 +348,12 @@ const loadCompoundSnapshot = async (supabase: ReportSupabase): Promise<Historica
     fetchAllPagedRows((from, to) =>
       supabase.from("export_allocations").select("id, trailer_id, status, updated_at").in("status", ["allocated", "delivered_empty", "waiting_loading", "collected_loaded"]).range(from, to),
     ),
+    fetchAllPagedRows((from, to) =>
+      supabase.from("delivery_bookings").select("trailer_id, status").in("status", [...DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES]).range(from, to),
+    ),
   ]);
   const statusByTrailerId = buildActiveExportStatusByTrailerId(allocations);
+  const deliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(deliveries);
 
   return trailers
     .filter((row) =>
@@ -360,6 +366,7 @@ const loadCompoundSnapshot = async (supabase: ReportSupabase): Promise<Historica
           operational_status: row.operational_status,
         },
         statusByTrailerId.get(row.id) ?? null,
+        deliveryStatusByTrailerId.get(row.id) ?? null,
       ),
     )
     .map((row) => mapCompoundSnapshotHistoryRecord(toCompoundSnapshotRecord(row)));

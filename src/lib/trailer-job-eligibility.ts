@@ -35,6 +35,7 @@ export type TrailerJobCommitmentFields = {
   hasActiveDelivery?: boolean | null;
   activeExportStatus?: string | null;
   activeExportCustomer?: string | null;
+  activeDeliveryStatus?: string | null;
 };
 
 export function hasActiveExportReservation(status?: string | null) {
@@ -126,16 +127,19 @@ export function withTrailerJobCommitments<T extends { id: string }>(
     reservedByDelivery: Iterable<string>;
     exportStatusByTrailerId: Map<string, string>;
     exportCustomerByTrailerId?: Map<string, string | null>;
+    deliveryStatusByTrailerId?: Map<string, string>;
   },
 ): Array<T & Required<TrailerJobCommitmentFields>> {
   const reservedByDelivery = new Set(input.reservedByDelivery);
   const exportCustomerByTrailerId = input.exportCustomerByTrailerId ?? new Map<string, string | null>();
+  const deliveryStatusByTrailerId = input.deliveryStatusByTrailerId ?? new Map<string, string>();
 
   return trailers.map((trailer) => ({
     ...trailer,
     hasActiveDelivery: reservedByDelivery.has(trailer.id),
     activeExportStatus: input.exportStatusByTrailerId.get(trailer.id) ?? null,
     activeExportCustomer: exportCustomerByTrailerId.get(trailer.id) ?? null,
+    activeDeliveryStatus: deliveryStatusByTrailerId.get(trailer.id) ?? null,
   }));
 }
 

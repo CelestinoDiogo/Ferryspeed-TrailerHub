@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   COMPOUND_REFRESH_STORAGE_KEY,
   EXPORT_ACTIVE_STATUS_QUERY_VALUES,
+  buildActiveDeliveryStatusByTrailerId,
   getExportAllocationPriorityClasses,
   getExportAllocationPriorityLabel,
   isTrailerAvailableForNewExportAllocation,
@@ -171,6 +172,7 @@ export default function TrailerRequestsPage() {
         .filter((row): row is TrailerRequestLine => Boolean(row));
 
       const reservedDeliveryIds = getTrailerIdsReservedByActiveDeliveryBookings(deliveryRows ?? []);
+      const deliveryStatusByTrailer = buildActiveDeliveryStatusByTrailerId(deliveryRows ?? []);
       const activeByTrailer = new Map<string, string>();
       const allocations = (allocationRows ?? []) as LinkedAllocation[];
       const linked: Record<string, LinkedAllocation> = {};
@@ -203,9 +205,10 @@ export default function TrailerRequestsPage() {
           hasActiveAllocation: Boolean(activeStatus),
           hasActiveDelivery: reservedDeliveryIds.has(trailer.id),
           activeExportStatus: activeStatus,
+          activeDeliveryStatus: deliveryStatusByTrailer.get(trailer.id) ?? null,
         };
         return (
-          isTrailerPresentInCompoundInventory(trailer, activeStatus)
+          isTrailerPresentInCompoundInventory(trailer, activeStatus, commitment.activeDeliveryStatus)
           && isTrailerAvailableForNewExportAllocation(trailer, commitment)
         );
       }).sort((left, right) => (left.trailer_number ?? "").localeCompare(right.trailer_number ?? ""));

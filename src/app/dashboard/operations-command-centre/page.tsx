@@ -7,7 +7,7 @@ import { SuccessToast } from "@/components/common/success-toast";
 import { TrailerOperationsPanel } from "@/components/operations/trailer-operations-panel";
 import { TrailerHistoryDrawer } from "@/components/trailers/trailer-history-drawer";
 import {
-  getAdvanceStatusActionLabel,
+  buildActiveDeliveryStatusByTrailerId,
   isTrailerPresentInCompoundInventory,
   normalizeExportAllocationRecord,
   type ExportAllocationRecord,
@@ -180,6 +180,7 @@ export default function OperationsCommandCentrePage() {
   const [vesselOperations, setVesselOperations] = useState<OperationsCommandCentreVesselOperationRow[]>([]);
   const [vesselTrailers, setVesselTrailers] = useState<OperationsCommandCentreVesselTrailerRow[]>([]);
   const [exportAllocations, setExportAllocations] = useState<ExportAllocationRecord[]>([]);
+  const [deliveryBookings, setDeliveryBookings] = useState<Array<{ trailer_id: string | null; status: string | null }>>([]);
   const [alerts, setAlerts] = useState<OperationalAlertRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -217,6 +218,7 @@ export default function OperationsCommandCentrePage() {
       setVesselOperations(centreData.vesselOperations);
       setVesselTrailers(centreData.vesselTrailers);
       setExportAllocations(centreData.exportAllocations.map((row) => normalizeExportAllocationRecord(row)));
+      setDeliveryBookings(centreData.deliveryBookings);
 
       if (detection.ok) {
         setAlerts(detection.data.alerts);
@@ -297,6 +299,11 @@ export default function OperationsCommandCentrePage() {
 
     return map;
   }, [exportAllocations]);
+
+  const activeDeliveryStatusByTrailerId = useMemo(
+    () => buildActiveDeliveryStatusByTrailerId(deliveryBookings),
+    [deliveryBookings],
+  );
 
   const operationalPositionsByVesselTrailerId = useMemo(() => {
     const profileMap = new Map<string, TrailerOperationalPosition>();
@@ -474,7 +481,8 @@ export default function OperationsCommandCentrePage() {
     return trailers
       .filter((row) => {
         const activeExportStatus = row.id ? activeExportByTrailerId.get(row.id)?.status : undefined;
-        return isTrailerPresentInCompoundInventory(row as never, activeExportStatus);
+        const activeDeliveryStatus = row.id ? activeDeliveryStatusByTrailerId.get(row.id) : undefined;
+        return isTrailerPresentInCompoundInventory(row as never, activeExportStatus, activeDeliveryStatus);
       })
       .map((row) => {
         const linkedVesselTrailer = vesselTrailers.find((item) => item.trailer_id === row.id);
@@ -500,7 +508,7 @@ export default function OperationsCommandCentrePage() {
           vesselTrailerId: linkedVesselTrailer?.id ?? null,
         };
       });
-  }, [activeExportByTrailerId, operationalPositionsByVesselTrailerId, trailers, vesselOperationById, vesselTrailers]);
+  }, [activeDeliveryStatusByTrailerId, activeExportByTrailerId, operationalPositionsByVesselTrailerId, trailers, vesselOperationById, vesselTrailers]);
 
   const waitingCollectionCards = useMemo<CommandCentreCard[]>(() => {
     return exportAllocations
