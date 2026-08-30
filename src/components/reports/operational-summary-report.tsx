@@ -19,17 +19,16 @@ import {
 import {
   buildOperationalSummary,
   eventsForKpi,
-  mapArrivalEvent,
-  mapDeliveryCollectionEvent,
-  mapDeliveryEvent,
-  mapDepartureEvent,
-  mapExportCollectionEvent,
   uniqueSortedNames,
   OPERATIONAL_SUMMARY_TOTAL_MOVEMENTS_DEFINITION,
   type OperationalSummaryEvent,
   type OperationalSummaryMovementType,
 } from "@/lib/reports/operational-summary";
-import { resolveHistoricalOwnership, type HistoricalOwnershipSnapshot } from "@/lib/reports/historical-trailer-ownership";
+import {
+  formatOperationalSummaryLoadError,
+  loadOperationalSummaryEvents,
+  logOperationalSummaryLoadError,
+} from "@/lib/reports/operational-summary-query";
 import { supabase } from "@/lib/supabase";
 import { getTrailerOwnershipBadgeLabel, type TrailerOwnershipType } from "@/lib/trailer-ownership";
 
@@ -125,156 +124,11 @@ export function OperationalSummaryReport() {
       setIsLoading(true);
       setError(null);
       try {
-        const [
-          { data: vesselRows, error: vesselError },
-          { data: operationRows, error: operationError },
-          { data: departureRows, error: departureError },
-          { data: bookingRows, error: bookingError },
-          { data: exportRows, error: exportError },
-        ] = await Promise.all([
-          supabase
-            .from("vessel_operation_trailers")
-            .select("id, trailer_number, customer, booking_reference, load_status, planning_notes, arrived_at, arrival_confirmed_at, arrival_status, status, cancelled_at, no_show_at, vessel_operation_id, ownership_type, trailer_source, external_company"),
-          supabase.from("vessel_operations").select("id, vessel_name, origin_port"),
-          supabase
-            .from("trailers")
-            .select("id, trailer_number, departure_date, departure_time, customer, load_status, notes, operational_status, trailer_source, external_company, is_local, source_vessel_operation_trailer_id")
-            .not("departure_date", "is", null),
-          supabase
-            .from("delivery_bookings")
-            .select("id, trailer_id, customer, booking_reference, delivery_location, status, delivered_at, collected_at, notes, driver:drivers(display_name), trailers(trailer_number, trailer_source, external_company, is_local, source_vessel_operation_trailer_id)"),
-          supabase
-            .from("export_allocations")
-            .select("id, trailer_id, trailer_number, customer, booking_reference, haulier, status, collected_loaded_at, cancelled_at, notes"),
-        ]);
-
-        if (vesselError) throw vesselError;
-        if (operationError) throw operationError;
-        if (departureError) throw departureError;
-        if (bookingError) throw bookingError;
-        if (exportError) throw exportError;
-
-        const operations = new Map((operationRows ?? []).map((row) => [row.id, row]));
-        const bookingList = (bookingRows ?? []) as Array<Record<string, unknown>>;
-        const departureList = (departureRows ?? []) as Array<Record<string, unknown>>;
-        const exportList = (exportRows ?? []) as Array<Record<string, unknown>>;
-        const exportTrailerIds = Array.from(new Set(exportList.map((row) => row.trailer_id).filter((value): value is string => Boolean(value))));
-        const { data: exportTrailerRows, error: exportTrailerError } = exportTrailerIds.length
-          ? await supabase.from("trailers").select("id, trailer_source, external_company, is_local, source_vessel_operation_trailer_id").in("id", exportTrailerIds)
-          : { data: [], error: null };
-        if (exportTrailerError) throw exportTrailerError;
-        const exportTrailerMap = new Map((exportTrailerRows ?? []).map((row) => [row.id, row]));
-
-        const sourceIds = Array.from(
-          new Set(
-            [
-              ...departureList.map((row) => row.source_vessel_operation_trailer_id),
-              ...bookingList.map((row) => (row.trailers as { source_vessel_operation_trailer_id?: string | null } | null)?.source_vessel_operation_trailer_id),
-              ...exportList.map((row) => exportTrailerMap.get(row.trailer_id as string)?.source_vessel_operation_trailer_id),
-            ].filter((value): value is string => Boolean(value)),
-          ),
-        );
-
-        const { data: sourceRows, error: sourceError } = sourceIds.length
-          ? await supabase.from("vessel_operation_trailers").select("id, ownership_type, trailer_source, external_company").in("id", sourceIds)
-          : { data: [], error: null };
-        if (sourceError) throw sourceError;
-        const sourceMap = new Map((sourceRows ?? []).map((row) => [row.id, row as HistoricalOwnershipSnapshot & { id: string }]));
-
-        const nextEvents: OperationalSummaryEvent[] = [];
-
-        for (const row of vesselRows ?? []) {
-          const operation = operations.get(row.vessel_operation_id);
-          const mapped = mapArrivalEvent({
-            ...row,
-            vessel_name: operation?.vessel_name ?? null,
-            origin_port: operation?.origin_port ?? null,
-          });
-          if (mapped) nextEvents.push(mapped);
-        }
-
-        for (const row of departureList) {
-          const source = sourceMap.get(row.source_vessel_operation_trailer_id as string);
-          const mapped = mapDepartureEvent({
-            id: row.id as string,
-            trailer_number: row.trailer_number as string | null,
-            departure_date: row.departure_date as string | null,
-            departure_time: row.departure_time as string | null,
-            customer: row.customer as string | null,
-            load_status: row.load_status as string | null,
-            notes: row.notes as string | null,
-            operational_status: row.operational_status as string | null,
-            ownership_type: source?.ownership_type ?? null,
-            trailer_source: (row.trailer_source as string | null) ?? source?.trailer_source ?? null,
-            external_company: (row.external_company as string | null) ?? source?.external_company ?? null,
-            is_local: row.is_local as boolean | null,
-          });
-          if (mapped) nextEvents.push(mapped);
-        }
-
-        for (const row of bookingList) {
-          const trailer = row.trailers as { trailer_number?: string | null; trailer_source?: string | null; external_company?: string | null; is_local?: boolean | null; source_vessel_operation_trailer_id?: string | null } | null;
-          const source = trailer?.source_vessel_operation_trailer_id ? sourceMap.get(trailer.source_vessel_operation_trailer_id) : null;
-          const ownershipType = resolveHistoricalOwnership({
-            sourceSnapshot: source ?? {
-              ownership_type: null,
-              trailer_source: trailer?.trailer_source,
-              external_company: trailer?.external_company,
-              is_local: trailer?.is_local,
-            },
-          });
-          const shared = {
-            id: row.id as string,
-            trailer_number: trailer?.trailer_number ?? null,
-            customer: row.customer as string | null,
-            booking_reference: row.booking_reference as string | null,
-            status: row.status as string | null,
-            notes: row.notes as string | null,
-            driver_name: (row.driver as { display_name?: string | null } | null)?.display_name ?? null,
-            ownership_type: ownershipType,
-            trailer_source: trailer?.trailer_source ?? source?.trailer_source ?? null,
-            external_company: trailer?.external_company ?? source?.external_company ?? null,
-            is_local: trailer?.is_local ?? null,
-          };
-
-          const delivery = mapDeliveryEvent({
-            ...shared,
-            delivery_location: row.delivery_location as string | null,
-            delivered_at: row.delivered_at as string | null,
-          });
-          if (delivery) nextEvents.push(delivery);
-
-          const collection = mapDeliveryCollectionEvent({
-            ...shared,
-            collected_at: row.collected_at as string | null,
-          });
-          if (collection) nextEvents.push(collection);
-        }
-
-        for (const row of exportList) {
-          const trailer = exportTrailerMap.get(row.trailer_id as string);
-          const source = trailer?.source_vessel_operation_trailer_id ? sourceMap.get(trailer.source_vessel_operation_trailer_id) : null;
-          const mapped = mapExportCollectionEvent({
-            id: row.id as string,
-            trailer_number: row.trailer_number as string | null,
-            customer: row.customer as string | null,
-            booking_reference: row.booking_reference as string | null,
-            haulier: row.haulier as string | null,
-            status: row.status as string | null,
-            collected_loaded_at: row.collected_loaded_at as string | null,
-            cancelled_at: row.cancelled_at as string | null,
-            notes: row.notes as string | null,
-            ownership_type: source?.ownership_type ?? null,
-            trailer_source: trailer?.trailer_source ?? source?.trailer_source ?? null,
-            external_company: trailer?.external_company ?? source?.external_company ?? null,
-            is_local: trailer?.is_local ?? null,
-          });
-          if (mapped) nextEvents.push(mapped);
-        }
-
-        setEvents(nextEvents);
+        setEvents(await loadOperationalSummaryEvents(supabase));
       } catch (loadError) {
-        setError(loadError instanceof Error ? loadError.message : "Unable to load operational summary.");
+        logOperationalSummaryLoadError(loadError);
+        setEvents([]);
+        setError(formatOperationalSummaryLoadError(loadError));
       } finally {
         setIsLoading(false);
       }
@@ -377,7 +231,7 @@ export function OperationalSummaryReport() {
     <>
       <div className="screen-only bg-slate-950 px-4 pt-6 sm:px-6">
         <div className="mx-auto flex max-w-7xl justify-end">
-          <PrintButton disabled={isLoading} />
+          <PrintButton disabled={isLoading || Boolean(error)} />
         </div>
       </div>
       <main className="screen-only min-h-screen bg-slate-950 px-4 py-6 text-slate-100 sm:px-6">
@@ -478,10 +332,10 @@ export function OperationalSummaryReport() {
             </div>
           </section>
 
-          {error ? <p className="rounded-xl border border-rose-300 bg-rose-950/40 p-3 text-sm text-rose-200">Unable to load operational summary. Please try again.</p> : null}
+          {error ? <p className="rounded-xl border border-rose-300 bg-rose-950/40 p-3 text-sm text-rose-200">{error}</p> : null}
           {isLoading ? <p className="rounded-xl bg-slate-900 p-4 text-sm text-slate-300">Loading operational summary...</p> : null}
 
-          {!isLoading ? (
+          {!isLoading && !error ? (
             <>
               <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                 {kpiCards.map((card) => (
@@ -631,6 +485,7 @@ export function OperationalSummaryReport() {
           ) : null}
         </div>
       </main>
+      {!error ? (
       <div className="print-only">
         <PrintReportLayout orientation="landscape">
           <PrintHeader title="OPERATIONAL SUMMARY" subtitle={periodLabel} printedAt={printAt} totalRecords={summary.kpis.totalMovements}>
@@ -684,6 +539,7 @@ export function OperationalSummaryReport() {
           <PrintFooter />
         </PrintReportLayout>
       </div>
+      ) : null}
     </>
   );
 }

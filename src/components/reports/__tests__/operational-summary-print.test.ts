@@ -23,6 +23,8 @@ describe("operational summary and stopped-trailer print", () => {
     expect(operationalSummarySource).toContain('{ key: "date", header: "Date"');
     expect(operationalSummarySource).toContain("Ferryspeed / Own");
     expect(operationalSummarySource).toContain("createHistoryDateRange(\"last_7_days\")");
+    expect(operationalSummarySource).toContain("{!isLoading && !error ? (");
+    expect(operationalSummarySource).toContain("{error}</p>");
   });
 
   it("prints the stopped-trailer report fields and oldest-first list", () => {
