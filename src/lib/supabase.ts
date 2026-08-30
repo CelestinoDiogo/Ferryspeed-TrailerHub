@@ -1,6 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
-import { attachAuthDiagnostics, prepareAuthDiagnosticsFetch, type AuthDiagnosticsClient } from "@/lib/auth/auth-diagnostics";
 
 export class SupabaseConfigError extends Error {
   constructor() {
@@ -28,7 +27,6 @@ export const getSupabaseClient = (): SupabaseClient<Database> => {
   }
 
   const { supabaseUrl, supabaseAnonKey } = getSupabasePublicConfig();
-  prepareAuthDiagnosticsFetch();
   supabaseClient = createClient<Database>(supabaseUrl, supabaseAnonKey, {
     auth: {
       persistSession: true,
@@ -36,7 +34,6 @@ export const getSupabaseClient = (): SupabaseClient<Database> => {
       detectSessionInUrl: true,
     },
   });
-  attachAuthDiagnostics(supabaseClient as unknown as AuthDiagnosticsClient);
 
   return supabaseClient;
 };
