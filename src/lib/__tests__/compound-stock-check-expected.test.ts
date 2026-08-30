@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { isTrailerPresentInCompoundInventory } from "@/lib/export-allocation";
 import {
+  AWAITING_POSITION_LABEL,
+  canChangeStockCheckPosition,
   filterCanonicalStockCheckExpectedTrailers,
+  formatStockCheckExpectedPosition,
   hasPreservedStockCheckObservation,
   isCanonicalStockCheckExpectedTrailer,
+  isCurrentStockCheckAwaitingStatus,
+  isStockCheckAwaitingPositionItem,
   isVisibleOpenStockCheckWorkingItem,
   planOpenStockCheckExpectedReconcile,
   selectStaleStockCheckExpectedItems,
@@ -248,7 +253,7 @@ describe("open Stock Check expected reconcile (3 Aug stale-session)", () => {
     expect(canonical.map((row) => row.id)).toEqual(["allocated"]);
   });
 
-  it("L: a fresh Stock Check expected set is current canonical stock only", () => {
+  it("L: a no-bay trailer without arrival or active waiting stays out of expected stock", () => {
     const canonical = filterCanonicalStockCheckExpectedTrailers(
       [
         trailer({ id: "compound" }),
@@ -289,12 +294,240 @@ describe("open Stock Check expected reconcile (3 Aug stale-session)", () => {
   });
 });
 
+describe("Stock Check expected stock includes Awaiting Position", () => {
+  it("1: includes a positioned canonical trailer", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer({ compound_position: "P01" }))).toBe(true);
+  });
+
+  it("2: excludes a departed trailer", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer({ departure_date: "2026-08-28" }))).toBe(false);
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ departure_date: "2026-08-28", compound_position: null, arrival_date: "2026-08-27T08:00:00.000Z" }),
+        null,
+        null,
+        { hasActiveFormalWaiting: true },
+      ),
+    ).toBe(false);
+  });
+
+  it("3: excludes Local trailers even with a bay or waiting evidence", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer({ is_local: true, compound_position: "P12" }))).toBe(false);
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ is_local: true, compound_position: null, arrival_date: "2026-08-27T08:00:00.000Z" }),
+        null,
+        null,
+        { hasActiveFormalWaiting: true },
+      ),
+    ).toBe(false);
+  });
+
+  it("4: excludes Export delivered_empty", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), "delivered_empty")).toBe(false);
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ compound_position: null, arrival_date: "2026-08-27T08:00:00.000Z" }),
+        "delivered_empty",
+      ),
+    ).toBe(false);
+  });
+
+  it("5: excludes Export waiting_loading", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), "waiting_loading")).toBe(false);
+  });
+
+  it("6: excludes Export collected_loaded", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), "collected_loaded")).toBe(false);
+  });
+
+  it("7: excludes Delivery on_delivery", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), null, "on_delivery")).toBe(false);
+  });
+
+  it("8: excludes Delivery delivered", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), null, "delivered")).toBe(false);
+  });
+
+  it("9: excludes Delivery waiting_collection", () => {
+    expect(isCanonicalStockCheckExpectedTrailer(trailer(), null, "waiting_collection")).toBe(false);
+  });
+
+  it("10: includes a formal active Waiting trailer with no bay", () => {
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ id: "wait-1", compound_position: null, arrival_date: null, operational_status: "In Compound" }),
+        null,
+        null,
+        { hasActiveFormalWaiting: true },
+      ),
+    ).toBe(true);
+  });
+
+  it("11: includes Awaiting Position with no bay, including underscore/case variants", () => {
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ id: "await-1", compound_position: null, arrival_date: null, operational_status: "Awaiting Position" }),
+      ),
+    ).toBe(true);
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ id: "await-2", compound_position: null, operational_status: "awaiting_position" }),
+      ),
+    ).toBe(true);
+    expect(isCurrentStockCheckAwaitingStatus("Awaiting Position")).toBe(true);
+    expect(isCurrentStockCheckAwaitingStatus("awaiting_position")).toBe(true);
+  });
+
+  it("12: includes waiting_for_compound with no bay", () => {
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ id: "wait-compound-1", compound_position: null, arrival_date: null, operational_status: "waiting_for_compound" }),
+      ),
+    ).toBe(true);
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ id: "wait-compound-2", compound_position: null, operational_status: "WAITING FOR COMPOUND" }),
+      ),
+    ).toBe(true);
+    expect(isCurrentStockCheckAwaitingStatus("waiting_for_compound")).toBe(true);
+    expect(isCurrentStockCheckAwaitingStatus("WAITING FOR COMPOUND")).toBe(true);
+  });
+
+  it("13: excludes old arrival_date only with no bay", () => {
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({
+          id: "historical-arrival",
+          compound_position: null,
+          arrival_date: "2026-08-01T07:00:00.000Z",
+          operational_status: "In Compound",
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("13b: excludes completed Export with historical arrival_date and no bay", () => {
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({
+          compound_position: null,
+          arrival_date: "2026-07-15T08:00:00.000Z",
+          operational_status: "In Compound",
+        }),
+        "completed",
+      ),
+    ).toBe(false);
+  });
+
+  it("13c: excludes collected/completed Delivery with historical arrival_date and no bay", () => {
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({
+          compound_position: null,
+          arrival_date: "2026-07-20T08:00:00.000Z",
+          operational_status: "In Compound",
+        }),
+        null,
+        "collected",
+      ),
+    ).toBe(false);
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({
+          compound_position: null,
+          arrival_date: "2026-07-20T08:00:00.000Z",
+          operational_status: "In Compound",
+        }),
+        null,
+        "completed",
+      ),
+    ).toBe(false);
+  });
+
+  it("13d: excludes future/planning no-bay trailers", () => {
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ compound_position: null, arrival_date: null, operational_status: "Planned" }),
+      ),
+    ).toBe(false);
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ compound_position: null, operational_status: "On Vessel" }),
+      ),
+    ).toBe(false);
+    expect(isCanonicalStockCheckExpectedTrailer(trailer({ compound_position: null, arrival_date: null }))).toBe(false);
+  });
+
+  it("13e: excludes a cancelled waiting row alone", () => {
+    const canonical = filterCanonicalStockCheckExpectedTrailers(
+      [trailer({ id: "cancelled-wait", compound_position: null, arrival_date: null })],
+      new Map(),
+      new Map(),
+      new Set(),
+    );
+    expect(canonical).toEqual([]);
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        trailer({ id: "cancelled-wait", compound_position: null }),
+        null,
+        null,
+        { hasActiveFormalWaiting: false },
+      ),
+    ).toBe(false);
+  });
+
+  it("14: Awaiting Position renders the correct label instead of '-'", () => {
+    expect(formatStockCheckExpectedPosition(null)).toBe(AWAITING_POSITION_LABEL);
+    expect(formatStockCheckExpectedPosition("")).toBe(AWAITING_POSITION_LABEL);
+    expect(formatStockCheckExpectedPosition("P10")).toBe("P10");
+    expect(formatStockCheckExpectedPosition(null)).not.toBe("-");
+    expect(isStockCheckAwaitingPositionItem({ expected_position: null })).toBe(true);
+  });
+
+  it("keeps current Awaiting Position production candidates included without arrival_date", () => {
+    const productionCandidates = [
+      "FS81",
+      "FSC1310",
+      "FSC1322",
+      "FSC1323",
+      "FSC1324",
+      "PFC14",
+      "PFW1308",
+      "PFW1314",
+      "PKD19",
+      "PKD35",
+      "PRO725",
+      "PRO808",
+    ];
+    for (const trailerNumber of productionCandidates) {
+      expect(
+        isCanonicalStockCheckExpectedTrailer(
+          trailer({
+            id: trailerNumber,
+            trailer_number: trailerNumber,
+            compound_position: null,
+            arrival_date: "2026-08-29T08:00:00.000Z",
+            operational_status: "Awaiting Position",
+          }),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("15: Awaiting Position has no Change Position action", () => {
+    expect(canChangeStockCheckPosition({ expected_position: null })).toBe(false);
+    expect(canChangeStockCheckPosition({ expected_position: "P22" })).toBe(true);
+  });
+});
+
 describe("syncOpenStockCheckExpectedStock", () => {
   const createClient = (input: {
     stockCheck: { id: string; status: string; expected_total?: number };
     trailers: ReturnType<typeof trailer>[];
     items: Array<Record<string, unknown>>;
     allocations?: Array<{ trailer_id: string; status: string }>;
+    waitingList?: Array<{ trailer_id?: string | null; trailer_number?: string | null; status?: string | null }>;
   }) => {
     const stockCheck = { ...input.stockCheck };
     const items = input.items.map((row) => ({ ...row }));
@@ -332,6 +565,9 @@ describe("syncOpenStockCheckExpectedStock", () => {
             }
             if (table === "compound_stock_check_items") {
               return Promise.resolve({ data: items, error: null });
+            }
+            if (table === "compound_waiting_list") {
+              return Promise.resolve({ data: input.waitingList ?? [], error: null });
             }
             return Promise.resolve({ data: [], error: null });
           },
@@ -504,5 +740,43 @@ describe("syncOpenStockCheckExpectedStock", () => {
     });
     expect(first.expected_total).toBe(0);
     expect(second.expected_total).toBe(0);
+  });
+
+  it("inserts current Awaiting Position and formal-waiting trailers, not arrival_date-only ghosts", async () => {
+    const openCheck = { id: "check-awaiting", status: "in_progress", expected_total: 0 };
+    const { supabase, items } = createClient({
+      stockCheck: openCheck,
+      trailers: [
+        trailer({ id: "bay", compound_position: "P01" }),
+        trailer({
+          id: "awaiting-status",
+          trailer_number: "WAIT01",
+          compound_position: null,
+          operational_status: "Awaiting Position",
+        }),
+        trailer({
+          id: "formal-waiting",
+          trailer_number: "WAIT02",
+          compound_position: null,
+          arrival_date: null,
+        }),
+        trailer({
+          id: "ghost",
+          trailer_number: "GHOST",
+          compound_position: null,
+          arrival_date: "2026-08-01T08:00:00.000Z",
+          operational_status: "In Compound",
+        }),
+      ],
+      waitingList: [{ trailer_id: "formal-waiting", trailer_number: "WAIT02", status: "waiting" }],
+      items: [],
+    });
+
+    const result = await syncOpenStockCheckExpectedStock(supabase as never, openCheck);
+
+    expect(result.expected_total).toBe(3);
+    expect(items.map((row) => row.trailer_id).sort()).toEqual(["awaiting-status", "bay", "formal-waiting"]);
+    expect(items.find((row) => row.trailer_id === "awaiting-status")?.expected_position).toBeNull();
+    expect(items.find((row) => row.trailer_id === "ghost")).toBeUndefined();
   });
 });

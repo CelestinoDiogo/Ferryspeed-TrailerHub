@@ -502,14 +502,16 @@ export function isTrailerAvailableForNewExportAllocation(
   );
 }
 
+export function hasCanonicalCompoundBay(position?: string | null): boolean {
+  return Boolean(normalizeCompoundPosition(position));
+}
+
 export function isTrailerPresentInCompoundInventory(
   trailer: TrailerAvailabilityInput,
   activeExportStatus?: ExportAllocationStatus | string | null,
   activeDeliveryStatus?: string | null,
 ): boolean {
-  const hasCompoundPosition = Boolean(normalizeCompoundPosition(trailer.compound_position));
-
-  if (!isTrailerEligibleForCompoundViews(trailer, activeExportStatus, activeDeliveryStatus) || !hasCompoundPosition) {
+  if (!isTrailerEligibleForCompoundViews(trailer, activeExportStatus, activeDeliveryStatus) || !hasCanonicalCompoundBay(trailer.compound_position)) {
     return false;
   }
 

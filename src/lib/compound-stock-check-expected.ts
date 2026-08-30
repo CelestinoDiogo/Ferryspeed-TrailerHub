@@ -4,6 +4,8 @@ import {
   buildActiveDeliveryStatusByTrailerId,
   buildActiveExportStatusByTrailerId,
   EXPORT_ACTIVE_STATUSES,
+  hasCanonicalCompoundBay,
+  isTrailerEligibleForCompoundViews,
   isTrailerPresentInCompoundInventory,
 } from "@/lib/export-allocation";
 import type { StockCheck, StockCheckItem } from "@/lib/compound-stock-check";
@@ -20,7 +22,16 @@ export type CanonicalStockCheckTrailer = {
   operational_status?: string | null;
   departure_date?: string | null;
   is_local?: boolean | null;
+  arrival_date?: string | null;
 };
+
+export type FormalWaitingRow = {
+  trailer_id?: string | null;
+  trailer_number?: string | null;
+  status?: string | null;
+};
+
+export const AWAITING_POSITION_LABEL = "Awaiting Position";
 
 export type StockCheckExpectedItemSnapshot = Pick<
   StockCheckItem,
@@ -64,35 +75,109 @@ export const shouldOfferStartStockCheck = ({
 }) => !isLoading && !openStockCheck && !pageError;
 
 export const STOCK_CHECK_EXPECTED_PREDICATE =
-  "isTrailerPresentInCompoundInventory: no departure_date, is_local !== true, valid P01-P50 position, export status not delivered_empty/waiting_loading/collected_loaded, delivery status not on_delivery/delivered/waiting_collection. ALLOCATED and completed-with-bay remain included.";
+  "Group A: isTrailerPresentInCompoundInventory (canonical P01-P50). Group B: compound-eligible, no valid P01-P50, and current presence via active formal waiting (status=waiting) or operational_status Awaiting Position / Waiting for Compound. Export off-compound, Delivery off-compound, Local, departed, cancelled waiting, historical arrival_date-only, and no-bay without a current awaiting signal are excluded.";
+
+const toAvailabilityInput = (trailer: CanonicalStockCheckTrailer) => ({
+  id: trailer.id,
+  compound_position: trailer.compound_position,
+  departure_date: trailer.departure_date,
+  is_local: trailer.is_local,
+  operational_status: trailer.operational_status,
+});
+
+export const normalizeStockCheckOperationalStatus = (value?: string | null) =>
+  (value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .replace(/\s+/g, " ");
+
+export const STOCK_CHECK_CURRENT_AWAITING_STATUSES = ["awaiting position", "waiting for compound"] as const;
+
+export const isCurrentStockCheckAwaitingStatus = (value?: string | null) =>
+  (STOCK_CHECK_CURRENT_AWAITING_STATUSES as readonly string[]).includes(
+    normalizeStockCheckOperationalStatus(value),
+  );
+
+export const isActiveFormalWaitingStatus = (status?: string | null) =>
+  (status ?? "").trim().toLowerCase() === "waiting";
+
+export function trailerHasActiveFormalWaiting(
+  trailer: CanonicalStockCheckTrailer,
+  waitingRows: FormalWaitingRow[],
+) {
+  const trailerNumber = normalizeStockCheckTrailerNumber(trailer.trailer_number);
+  return waitingRows.some((row) => {
+    if (!isActiveFormalWaitingStatus(row.status)) {
+      return false;
+    }
+    const waitingTrailerId = row.trailer_id?.trim();
+    if (waitingTrailerId) {
+      return waitingTrailerId === trailer.id;
+    }
+    const waitingNumber = normalizeStockCheckTrailerNumber(row.trailer_number);
+    return Boolean(trailerNumber && waitingNumber && trailerNumber === waitingNumber);
+  });
+}
+
+export function buildActiveFormalWaitingTrailerIds(
+  trailers: CanonicalStockCheckTrailer[],
+  waitingRows: FormalWaitingRow[],
+) {
+  const ids = new Set<string>();
+  for (const trailer of trailers) {
+    if (trailerHasActiveFormalWaiting(trailer, waitingRows)) {
+      ids.add(trailer.id);
+    }
+  }
+  return ids;
+}
+
+export const formatStockCheckExpectedPosition = (position?: string | null) =>
+  hasCanonicalCompoundBay(position) ? (position ?? "").trim().toUpperCase() : AWAITING_POSITION_LABEL;
+
+export const isStockCheckAwaitingPositionItem = (item: { expected_position?: string | null }) =>
+  !hasCanonicalCompoundBay(item.expected_position);
+
+export const canChangeStockCheckPosition = (item: { expected_position?: string | null }) =>
+  hasCanonicalCompoundBay(item.expected_position);
+
+export const isTrailerAwaitingPositionForStockCheck = (
+  trailer: CanonicalStockCheckTrailer,
+  activeExportStatus?: string | null,
+  activeDeliveryStatus?: string | null,
+  options?: { hasActiveFormalWaiting?: boolean },
+) => {
+  if (!isTrailerEligibleForCompoundViews(toAvailabilityInput(trailer), activeExportStatus, activeDeliveryStatus)) {
+    return false;
+  }
+  if (hasCanonicalCompoundBay(trailer.compound_position)) {
+    return false;
+  }
+  return Boolean(options?.hasActiveFormalWaiting) || isCurrentStockCheckAwaitingStatus(trailer.operational_status);
+};
 
 export const isCanonicalStockCheckExpectedTrailer = (
   trailer: CanonicalStockCheckTrailer,
   activeExportStatus?: string | null,
   activeDeliveryStatus?: string | null,
+  options?: { hasActiveFormalWaiting?: boolean },
 ) =>
-  isTrailerPresentInCompoundInventory(
-    {
-      id: trailer.id,
-      compound_position: trailer.compound_position,
-      departure_date: trailer.departure_date,
-      is_local: trailer.is_local,
-      operational_status: trailer.operational_status,
-    },
-    activeExportStatus,
-    activeDeliveryStatus,
-  );
+  isTrailerPresentInCompoundInventory(toAvailabilityInput(trailer), activeExportStatus, activeDeliveryStatus)
+  || isTrailerAwaitingPositionForStockCheck(trailer, activeExportStatus, activeDeliveryStatus, options);
 
 export const filterCanonicalStockCheckExpectedTrailers = (
   trailers: CanonicalStockCheckTrailer[],
   exportStatusByTrailerId: Map<string, string | null | undefined>,
   deliveryStatusByTrailerId?: Map<string, string | null | undefined>,
+  waitingTrailerIds?: Set<string>,
 ) =>
   trailers.filter((trailer) =>
     isCanonicalStockCheckExpectedTrailer(
       trailer,
       exportStatusByTrailerId.get(trailer.id) ?? null,
       deliveryStatusByTrailerId?.get(trailer.id) ?? null,
+      { hasActiveFormalWaiting: waitingTrailerIds?.has(trailer.id) ?? false },
     ),
   );
 
@@ -212,7 +297,7 @@ const fetchPaged = async <T,>(
 export async function loadCanonicalStockCheckExpectedTrailers(
   supabase: ReportSupabase,
 ): Promise<CanonicalStockCheckTrailer[]> {
-  const [trailers, allocations, deliveries] = await Promise.all([
+  const [trailers, allocations, deliveries, waitingRows] = await Promise.all([
     fetchPaged((from, to) =>
       supabase
         .from("trailers")
@@ -233,11 +318,24 @@ export async function loadCanonicalStockCheckExpectedTrailers(
         .in("status", ["on_delivery", "delivered", "waiting_collection"])
         .range(from, to),
     ),
+    fetchPaged((from, to) =>
+      supabase
+        .from("compound_waiting_list")
+        .select("trailer_id, trailer_number, status")
+        .eq("status", "waiting")
+        .range(from, to),
+    ),
   ]);
 
   const statusByTrailerId = buildActiveExportStatusByTrailerId(allocations);
   const deliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(deliveries);
-  return filterCanonicalStockCheckExpectedTrailers(trailers, statusByTrailerId, deliveryStatusByTrailerId);
+  const waitingTrailerIds = buildActiveFormalWaitingTrailerIds(trailers, waitingRows);
+  return filterCanonicalStockCheckExpectedTrailers(
+    trailers,
+    statusByTrailerId,
+    deliveryStatusByTrailerId,
+    waitingTrailerIds,
+  );
 }
 
 export async function syncOpenStockCheckExpectedStock(

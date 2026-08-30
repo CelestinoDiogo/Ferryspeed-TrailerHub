@@ -66,13 +66,14 @@ describe("trailer operational correction UI contracts", () => {
     expect(source).not.toContain("handleChange(\"isLocal\", true)");
   });
 
-  it("keeps Load Trailer and Stock Check dedicated RPCs unchanged as sibling workflows", () => {
+  it("keeps Load Trailer dedicated writes and routes Stock Check Empty↔Loaded through the protected correction", () => {
     const loadTrailer = read("src/app/dashboard/load-trailer/page.tsx");
     const stockCheck = read("src/app/dashboard/compound/stock-check/page.tsx");
     const localTrailers = read("src/app/dashboard/local-trailers/page.tsx");
     expect(loadTrailer).toContain("load_status: \"Loaded\"");
     expect(loadTrailer).toContain("customer: customer.trim()");
-    expect(stockCheck).toContain("change_stock_check_trailer_load_status");
+    expect(stockCheck).toContain("correct_stock_check_trailer_load_status");
+    expect(stockCheck).not.toContain("change_stock_check_trailer_load_status");
     expect(localTrailers).toContain("returnLocalTrailerToMainList");
   });
 });

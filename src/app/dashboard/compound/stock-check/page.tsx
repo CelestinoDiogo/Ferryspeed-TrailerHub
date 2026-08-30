@@ -15,6 +15,8 @@ import { createTrailerActivity } from "@/lib/trailer-activity";
 import { logTrailerEvent } from "@/lib/trailer-audit-log";
 import { getSessionToken } from "@/lib/voice/session";
 import {
+  canChangeStockCheckPosition,
+  formatStockCheckExpectedPosition,
   isVisibleOpenStockCheckWorkingItem,
   shouldOfferStartStockCheck,
   syncOpenStockCheckExpectedStock,
@@ -29,6 +31,7 @@ import {
   isStockCheckDiscrepancyItem,
   normalizeTrailerNumber,
   recountStockCheckResolutionTotals,
+  sanitizeStockCheckRpcError,
   shouldPromptResumeOrCloseOpenSession,
   stockCheckEndedAt,
   toCheckStatus,
@@ -39,6 +42,7 @@ const OPEN_STATUS = "in_progress";
 
 type ScanNoticeTone = "success" | "warning" | "error" | "info";
 type MarkPresentResult = "marked_present" | "already_present" | "unexpected";
+type MarkMissingResult = "marked_missing" | "already_missing";
 type TrailerLoadStatus = "empty" | "loaded";
 
 type MarkPresentRpcRow = {
@@ -52,6 +56,18 @@ type MarkPresentRpcRow = {
   remaining_total: number | null;
 };
 
+type MarkMissingRpcRow = {
+  stock_check_id: string;
+  stock_check_item_id: string | null;
+  trailer_number: string;
+  result: MarkMissingResult;
+  checked_total: number | null;
+  present_total: number | null;
+  missing_total: number | null;
+  expected_total: number | null;
+  remaining_total: number | null;
+};
+
 type ChangeLoadStatusRpcRow = {
   stock_check_item_id: string;
   trailer_id: string;
@@ -60,6 +76,7 @@ type ChangeLoadStatusRpcRow = {
   new_load_status: string | null;
   discrepancy_type: string | null;
   resolution_status: string | null;
+  already_applied?: boolean;
 };
 
 type ChangePositionRpcRow = {
@@ -210,7 +227,7 @@ const mapStartErrorMessage = (message: string) => {
 const mapMarkPresentErrorMessage = (message: string) => {
   const normalized = message.trim().toLowerCase();
 
-  if (normalized.includes("already completed") || normalized.includes("completed") || normalized.includes("no longer in progress")) {
+  if (normalized.includes("already completed") || (normalized.includes("completed") && normalized.includes("stock check")) || normalized.includes("no longer in progress")) {
     return "This stock check is already completed.";
   }
 
@@ -218,11 +235,21 @@ const mapMarkPresentErrorMessage = (message: string) => {
     return "Stock check not found. Refresh the page and try again.";
   }
 
-  if (normalized.includes("failed to fetch") || normalized.includes("network") || normalized.includes("connection")) {
-    return "Connection failed. Please try again.";
+  return sanitizeStockCheckRpcError(message, "Unable to mark trailer as present right now.");
+};
+
+const mapMarkMissingErrorMessage = (message: string) => {
+  const normalized = message.trim().toLowerCase();
+
+  if (normalized.includes("already completed") || (normalized.includes("completed") && normalized.includes("stock check")) || normalized.includes("no longer in progress")) {
+    return "This stock check is already completed.";
   }
 
-  return "Unable to mark trailer as present right now.";
+  if ((normalized.includes("stock check") && normalized.includes("not found")) || normalized.includes("does not exist")) {
+    return "Stock check not found. Refresh the page and try again.";
+  }
+
+  return sanitizeStockCheckRpcError(message, "Unable to mark trailer as missing right now.");
 };
 
 const mapChangeLoadStatusErrorMessage = (message: string) => {
@@ -236,11 +263,7 @@ const mapChangeLoadStatusErrorMessage = (message: string) => {
     return "Stock check item not found. Refresh and try again.";
   }
 
-  if (normalized.includes("failed to fetch") || normalized.includes("network") || normalized.includes("connection")) {
-    return "Connection failed. Please try again.";
-  }
-
-  return "Unable to change trailer load status right now.";
+  return sanitizeStockCheckRpcError(message, "Unable to change trailer load status right now.");
 };
 
 const mapChangePositionErrorMessage = (message: string) => {
@@ -289,6 +312,32 @@ const extractMarkPresentRpcRow = (value: unknown): MarkPresentRpcRow | null => {
   }
 
   return isMarkPresentRpcRow(value) ? value : null;
+};
+
+const isMarkMissingRpcRow = (value: unknown): value is MarkMissingRpcRow => {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const record = value as Record<string, unknown>;
+  const result = record.result;
+  const trailerNumber = record.trailer_number;
+
+  return (
+    typeof record.stock_check_id === "string" &&
+    (typeof record.stock_check_item_id === "string" || record.stock_check_item_id === null) &&
+    typeof trailerNumber === "string" &&
+    (result === "marked_missing" || result === "already_missing")
+  );
+};
+
+const extractMarkMissingRpcRow = (value: unknown): MarkMissingRpcRow | null => {
+  if (Array.isArray(value)) {
+    const first = value[0];
+    return isMarkMissingRpcRow(first) ? first : null;
+  }
+
+  return isMarkMissingRpcRow(value) ? value : null;
 };
 
 const isChangeLoadStatusRpcRow = (value: unknown): value is ChangeLoadStatusRpcRow => {
@@ -913,6 +962,136 @@ export default function CompoundStockCheckPage() {
     await markTrailerPresent(trailerNumber, "button");
   };
 
+  const markTrailerMissing = useCallback(
+    async (trailerNumber: string) => {
+      if (!openStockCheck?.id || !isOpenStockCheckStatus(openStockCheck.status) || !workingOpenSessionRef.current) {
+        showScanNotice("No active stock check found. Refresh the page and try again.", "error");
+        return;
+      }
+
+      const normalizedTrailerNumber = normalizeTrailerNumber(trailerNumber);
+      if (!normalizedTrailerNumber) {
+        return;
+      }
+
+      if (isMarking) {
+        showScanNotice("Another trailer is being processed. Please wait.", "info");
+        return;
+      }
+
+      setIsMarking(true);
+      setActiveMarkingTrailer(normalizedTrailerNumber);
+      setPageError(null);
+
+      try {
+        const operatorName = await resolveOperatorName();
+
+        const { data, error } = await supabase.rpc("mark_compound_stock_check_missing", {
+          p_stock_check_id: openStockCheck.id,
+          p_trailer_number: normalizedTrailerNumber,
+          p_checked_by: operatorName,
+        });
+
+        if (error) {
+          throw new Error(mapMarkMissingErrorMessage(error.message));
+        }
+
+        const rpcRow = extractMarkMissingRpcRow(data);
+        if (!rpcRow) {
+          throw new Error("No response was returned. Please try again.");
+        }
+
+        const normalizedReturnedTrailer = normalizeTrailerNumber(rpcRow.trailer_number);
+        const nowIso = new Date().toISOString();
+
+        if (rpcRow.result === "already_missing") {
+          showScanNotice(`${normalizedReturnedTrailer} was already marked missing.`, "warning");
+          return;
+        }
+
+        if (rpcRow.result !== "marked_missing") {
+          showScanNotice("Unexpected response from server.", "error");
+          return;
+        }
+
+        const targetItem = items.find((item) => normalizeTrailerNumber(item.trailer_number ?? "") === normalizedReturnedTrailer);
+
+        setItems((currentItems) =>
+          currentItems.map((item) => {
+            const isSameItemById = rpcRow.stock_check_item_id ? item.id === rpcRow.stock_check_item_id : false;
+            const isSameItemByTrailer = normalizeTrailerNumber(item.trailer_number ?? "") === normalizedReturnedTrailer;
+
+            if (!isSameItemById && !isSameItemByTrailer) {
+              return item;
+            }
+
+            return {
+              ...item,
+              physically_present: false,
+              discrepancy_type: "missing",
+              checked_at: nowIso,
+              checked_by: operatorName,
+            };
+          }),
+        );
+
+        setOpenStockCheck((currentCheck) => {
+          if (!currentCheck) {
+            return currentCheck;
+          }
+
+          return {
+            ...currentCheck,
+            expected_total: rpcRow.expected_total ?? currentCheck.expected_total,
+            checked_total: rpcRow.checked_total ?? currentCheck.checked_total,
+            present_total: rpcRow.present_total ?? currentCheck.present_total,
+            missing_total: rpcRow.missing_total ?? currentCheck.missing_total,
+          };
+        });
+        setRemainingTotal(Math.max(rpcRow.remaining_total ?? 0, 0));
+
+        await logTrailerEvent({
+          trailerId: targetItem?.trailer_id ?? null,
+          trailerNumber: normalizedReturnedTrailer,
+          eventType: "stock_check_mark_missing",
+          description: "Trailer marked as missing during stock check.",
+          previousValue: {
+            physically_present: targetItem?.physically_present ?? null,
+            checked_at: targetItem?.checked_at ?? null,
+            checked_by: targetItem?.checked_by ?? null,
+          },
+          newValue: {
+            stock_check_id: openStockCheck.id,
+            physically_present: false,
+            checked_at: nowIso,
+            checked_by: operatorName,
+          },
+          sourceModule: "stock_check",
+          performedBy: operatorName,
+        });
+
+        showScanNotice(`${normalizedReturnedTrailer} marked as missing.`, "success");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unable to mark trailer as missing.";
+        showScanNotice(message, "error");
+      } finally {
+        setIsMarking(false);
+        setActiveMarkingTrailer(null);
+      }
+    },
+    [isMarking, items, openStockCheck, showScanNotice],
+  );
+
+  const handleMarkMissingClick = async (item: StockCheckItem) => {
+    const trailerNumber = normalizeTrailerNumber(item.trailer_number ?? "");
+    if (!trailerNumber) {
+      showScanNotice("Trailer number is missing for this row.", "warning");
+      return;
+    }
+
+    await markTrailerMissing(trailerNumber);
+  };
+
   const openLoadStatusChange = (item: StockCheckItem) => {
     if (!item.trailer_id) {
       showScanNotice("This trailer cannot be changed because it has no linked trailer record.", "warning");
@@ -939,8 +1118,13 @@ export default function CompoundStockCheckPage() {
       return;
     }
 
-    const currentSystemPosition = normalizePositionDisplay(item.expected_position);
-    const expectedPosition = normalizePositionDisplay(item.expected_position);
+    if (!canChangeStockCheckPosition(item)) {
+      showScanNotice("Bay assignment remains in Waiting for Compound. Stock Check cannot allocate a position.", "warning");
+      return;
+    }
+
+    const currentSystemPosition = formatStockCheckExpectedPosition(item.expected_position);
+    const expectedPosition = formatStockCheckExpectedPosition(item.expected_position);
 
     setPendingPositionChange({
       stockCheckItemId: item.id,
@@ -986,11 +1170,13 @@ export default function CompoundStockCheckPage() {
     try {
       const operatorName = await resolveOperatorName();
 
-      const { data, error } = await supabase.rpc("change_stock_check_trailer_load_status", {
+      const { data, error } = await supabase.rpc("correct_stock_check_trailer_load_status", {
         p_stock_check_id: openStockCheck.id,
         p_stock_check_item_id: pendingLoadStatusChange.stockCheckItemId,
-        p_new_load_status: pendingLoadStatusChange.newStatus,
-        p_changed_by: operatorName,
+        p_expected_current: pendingLoadStatusChange.currentStatus === "empty" ? "Empty" : "Loaded",
+        p_new_load_status: pendingLoadStatusChange.newStatus === "empty" ? "Empty" : "Loaded",
+        p_reason: "Stock Check physical observation",
+        p_performed_by: operatorName,
       });
 
       if (error) {
@@ -1058,6 +1244,12 @@ export default function CompoundStockCheckPage() {
 
     if (!targetItem.trailer_id) {
       showScanNotice("This trailer cannot be changed because it has no linked trailer record.", "warning");
+      setPendingPositionChange(null);
+      return;
+    }
+
+    if (!canChangeStockCheckPosition(targetItem)) {
+      showScanNotice("Bay assignment remains in Waiting for Compound. Stock Check cannot allocate a position.", "warning");
       setPendingPositionChange(null);
       return;
     }
@@ -1214,6 +1406,7 @@ export default function CompoundStockCheckPage() {
 
       const haystack = [
         item.trailer_number,
+        formatStockCheckExpectedPosition(item.expected_position),
         item.expected_position,
         item.actual_position,
         item.system_operational_status,
@@ -1227,8 +1420,8 @@ export default function CompoundStockCheckPage() {
     });
 
     return [...filtered].sort((left, right) => {
-      const leftPosition = normalizePositionDisplay(left.expected_position);
-      const rightPosition = normalizePositionDisplay(right.expected_position);
+      const leftPosition = formatStockCheckExpectedPosition(left.expected_position);
+      const rightPosition = formatStockCheckExpectedPosition(right.expected_position);
       if (leftPosition !== rightPosition) {
         return trailerNaturalCollator.compare(leftPosition, rightPosition);
       }
@@ -1537,7 +1730,7 @@ export default function CompoundStockCheckPage() {
                   </Link>
                 </div>
               </div>
-              <p className="mt-4 text-sm text-slate-600">Operational correction mode: load status and position changes use existing stock check reconciliation RPC workflows.</p>
+              <p className="mt-4 text-sm text-slate-600">Operational correction mode: Empty/Loaded uses the protected load-status correction. Position changes never assign a bay to Awaiting Position trailers.</p>
             </div>
           </AppCard>
 
@@ -1652,6 +1845,8 @@ export default function CompoundStockCheckPage() {
                         const isCurrentAction = isMarking && activeMarkingTrailer === normalizedItemTrailer;
                         const isHighlighted = highlightedItemId === item.id;
 
+                        const canChangePosition = canChangeStockCheckPosition(item);
+
                         return (
                         <tr
                           key={item.id}
@@ -1660,14 +1855,14 @@ export default function CompoundStockCheckPage() {
                             tableRowRefs.current[item.id] = element;
                           }}
                           className={`border-b border-slate-100 align-top transition-colors last:border-b-0 ${
-                            isPresent ? "bg-emerald-50/60" : ""
+                            isPresent ? "bg-emerald-50/60" : isMissing ? "bg-rose-50/50" : ""
                           } ${isHighlighted ? "ring-2 ring-emerald-300" : ""}`}
                         >
                           <td className="px-2 py-3 font-semibold text-slate-900">{item.trailer_number ?? "-"}</td>
                           <td className="px-2 py-3">
                             <div className="space-y-2">
                               <div className="text-xs text-slate-500">Expected Position</div>
-                              <div className="font-semibold text-slate-900">{normalizePositionDisplay(item.expected_position)}</div>
+                              <div className="font-semibold text-slate-900">{formatStockCheckExpectedPosition(item.expected_position)}</div>
                               <div className="text-xs text-slate-500">Actual Position</div>
                               <div className="font-medium text-slate-800">{normalizePositionDisplay(item.actual_position)}</div>
                               {isPositionResolved(item) ? (
@@ -1675,7 +1870,7 @@ export default function CompoundStockCheckPage() {
                                   Position Resolved
                                 </span>
                               ) : null}
-                              {item.trailer_id ? (
+                              {item.trailer_id && canChangePosition ? (
                                 <button
                                   type="button"
                                   onClick={() => openPositionChange(item)}
@@ -1713,25 +1908,40 @@ export default function CompoundStockCheckPage() {
                             </span>
                           </td>
                           <td className="px-2 py-3">
-                            {isPresent ? (
-                              <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                                Found
-                              </span>
-                            ) : isMissing ? (
-                              <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800">
-                                Missing
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => void handleMarkPresentClick(item)}
-                                disabled={isMarking || isChangingPosition || !canMutateOpenCheck}
-                                aria-label={`Mark trailer ${item.trailer_number ?? "unknown"} as present`}
-                                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-                              >
-                                {isCurrentAction ? "Marking..." : "Mark Found"}
-                              </button>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                              {isPresent ? (
+                                <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                                  Found
+                                </span>
+                              ) : null}
+                              {isMissing ? (
+                                <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800">
+                                  Missing
+                                </span>
+                              ) : null}
+                              {!isPresent ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleMarkPresentClick(item)}
+                                  disabled={isMarking || isChangingPosition || !canMutateOpenCheck}
+                                  aria-label={`Mark trailer ${item.trailer_number ?? "unknown"} as found`}
+                                  className="rounded-xl border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {isCurrentAction ? "Marking..." : "Mark Found"}
+                                </button>
+                              ) : null}
+                              {!isMissing ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleMarkMissingClick(item)}
+                                  disabled={isMarking || isChangingPosition || !canMutateOpenCheck}
+                                  aria-label={`Mark trailer ${item.trailer_number ?? "unknown"} as missing`}
+                                  className="rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {isCurrentAction ? "Marking..." : "Mark Missing"}
+                                </button>
+                              ) : null}
+                            </div>
                           </td>
                         </tr>
                       )})}
@@ -1767,7 +1977,7 @@ export default function CompoundStockCheckPage() {
                       {reviewDiscrepancyItems.map((item) => (
                         <tr key={`review-${item.id}`} className="border-b border-slate-100 align-top last:border-b-0">
                           <td className="px-2 py-3 font-semibold text-slate-900">{item.trailer_number ?? "-"}</td>
-                          <td className="px-2 py-3">{normalizePositionDisplay(item.expected_position)}</td>
+                          <td className="px-2 py-3">{formatStockCheckExpectedPosition(item.expected_position)}</td>
                           <td className="px-2 py-3">{normalizePositionDisplay(item.actual_position)}</td>
                           <td className="px-2 py-3">
                             <div className="space-y-1">

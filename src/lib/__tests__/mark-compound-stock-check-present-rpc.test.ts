@@ -329,6 +329,42 @@ describe("mark_compound_stock_check_present RPC", () => {
     expect(migrationSql).toContain("actual_position,");
   });
 
+  it("16-18: Found persists with checked_at/checked_by for positioned and Awaiting Position trailers", () => {
+    const awaiting = item({
+      id: "item-awaiting",
+      trailer_id: "trailer-awaiting",
+      trailer_number: "WAIT01",
+      expected_position: null,
+    });
+    const positioned = applyFound({
+      status: "in_progress",
+      expectedTotal: 2,
+      trailerNumber: "PRO810",
+      items: [item(), awaiting],
+    });
+    const awaitingFound = applyFound({
+      status: "in_progress",
+      expectedTotal: 2,
+      trailerNumber: "WAIT01",
+      items: positioned.ok ? positioned.items : [item(), awaiting],
+    });
+
+    expect(positioned.ok).toBe(true);
+    expect(awaitingFound.ok).toBe(true);
+    if (!positioned.ok || !awaitingFound.ok) {
+      return;
+    }
+    expect(positioned.items[0]?.physically_present).toBe(true);
+    expect(positioned.items[0]?.checked_at).toBeTruthy();
+    expect(positioned.items[0]?.checked_by).toBe("Operator");
+    const awaitingRow = awaitingFound.items.find((row) => row.trailer_number === "WAIT01");
+    expect(awaitingRow?.physically_present).toBe(true);
+    expect(awaitingRow?.expected_position).toBeNull();
+    expect(awaitingRow?.checked_at).toBeTruthy();
+    expect(awaitingRow?.checked_by).toBe("Operator");
+    expect(awaitingFound.expectedTotal).toBe(2);
+  });
+
   it("preserves Stock Check authorization and blocks the driver mutation path", () => {
     expect(migrationSql).toContain("role_key in ('administrator', 'supervisor', 'operator')");
     expect(migrationSql).toContain("raise exception 'Stock check permission denied.'");

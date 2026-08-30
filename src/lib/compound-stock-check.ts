@@ -325,3 +325,23 @@ export const formatDateTime = (value?: string | null) => {
 };
 
 export const normalizeTrailerNumber = (value: string) => value.trim().toUpperCase();
+
+const SENSITIVE_RPC_ERROR = /(password|secret|jwt|api[_ -]?key|connection string|stack trace|sqlstate)/i;
+
+export function sanitizeStockCheckRpcError(message: string, fallback: string): string {
+  const trimmed = message.trim();
+  if (!trimmed) {
+    return fallback;
+  }
+
+  const normalized = trimmed.toLowerCase();
+  if (normalized.includes("failed to fetch") || normalized.includes("network") || normalized.includes("connection")) {
+    return "Connection failed. Please try again.";
+  }
+
+  if (SENSITIVE_RPC_ERROR.test(trimmed) || trimmed.includes("\n") || trimmed.length > 240) {
+    return fallback;
+  }
+
+  return trimmed;
+}

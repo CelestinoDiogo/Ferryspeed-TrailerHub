@@ -889,6 +889,10 @@ export type Database = {
         Args: { p_started_by: string };
         Returns: Database["public"]["Tables"]["compound_stock_checks"]["Row"][];
       };
+      is_stock_check_expected_trailer: {
+        Args: { p_trailer_id: string };
+        Returns: boolean;
+      };
       mark_compound_stock_check_present: {
         Args: { p_stock_check_id: string; p_trailer_number: string; p_checked_by: string };
         Returns: {
@@ -900,6 +904,40 @@ export type Database = {
           present_total: number | null;
           expected_total: number | null;
           remaining_total: number | null;
+        }[];
+      };
+      mark_compound_stock_check_missing: {
+        Args: { p_stock_check_id: string; p_trailer_number: string; p_checked_by: string };
+        Returns: {
+          stock_check_id: string;
+          stock_check_item_id: string | null;
+          trailer_number: string;
+          result: "marked_missing" | "already_missing";
+          checked_total: number | null;
+          present_total: number | null;
+          missing_total: number | null;
+          expected_total: number | null;
+          remaining_total: number | null;
+        }[];
+      };
+      correct_stock_check_trailer_load_status: {
+        Args: {
+          p_stock_check_id: string;
+          p_stock_check_item_id: string;
+          p_expected_current: string;
+          p_new_load_status: string;
+          p_reason?: string | null;
+          p_performed_by?: string | null;
+        };
+        Returns: {
+          stock_check_item_id: string;
+          trailer_id: string;
+          trailer_number: string;
+          previous_load_status: string | null;
+          new_load_status: string | null;
+          discrepancy_type: string | null;
+          resolution_status: string | null;
+          already_applied: boolean;
         }[];
       };
       change_stock_check_trailer_load_status: {
