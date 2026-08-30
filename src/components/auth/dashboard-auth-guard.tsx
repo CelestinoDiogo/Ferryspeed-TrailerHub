@@ -59,6 +59,11 @@ export function DashboardAuthGuard({ children }: DashboardAuthGuardProps) {
     roleHomePath && (pathname === roleHomePath || pathname?.startsWith(`${roleHomePath}/`)),
   );
 
+  const pathnameRef = useRef(pathname);
+  const routerRef = useRef(router);
+  pathnameRef.current = pathname;
+  routerRef.current = router;
+
   const handleSignOut = useCallback(async () => {
     await supabase.auth.signOut();
     router.replace("/login");
@@ -71,17 +76,18 @@ export function DashboardAuthGuard({ children }: DashboardAuthGuardProps) {
     }
 
     hasRedirectedRef.current = true;
+    const currentPath = pathnameRef.current;
     if (isDev) {
-      console.info("[auth] redirecting to login", { pathname });
+      console.info("[auth] redirecting to login", { pathname: currentPath });
     }
-    const returnTo = pathname?.startsWith("/") ? pathname : "/dashboard";
-    router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
-  }, [pathname, router]);
+    const returnTo = currentPath?.startsWith("/") ? currentPath : "/dashboard";
+    routerRef.current.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+  }, []);
 
   useEffect(() => {
     let active = true;
     if (isDev) {
-      console.info("[auth] dashboard mounted", { pathname });
+      console.info("[auth] dashboard mounted", { pathname: pathnameRef.current });
     }
 
     const validateSession = async () => {
@@ -152,13 +158,13 @@ export function DashboardAuthGuard({ children }: DashboardAuthGuardProps) {
         });
       }
 
-      if (event === "SIGNED_OUT" || !session?.access_token) {
+      if (event === "SIGNED_OUT") {
         setIsChecking(false);
         redirectToLogin();
         return;
       }
 
-      if (event === "SIGNED_IN" && pathname?.startsWith("/dashboard")) {
+      if (event === "SIGNED_IN" && session?.access_token) {
         setAuthError(null);
         setIsChecking(false);
       }
@@ -170,7 +176,7 @@ export function DashboardAuthGuard({ children }: DashboardAuthGuardProps) {
       active = false;
       subscription.unsubscribe();
     };
-  }, [pathname, redirectToLogin]);
+  }, [redirectToLogin]);
 
   useEffect(() => {
     if (!isChecking && !isLoadingCurrentUser && isDev) {

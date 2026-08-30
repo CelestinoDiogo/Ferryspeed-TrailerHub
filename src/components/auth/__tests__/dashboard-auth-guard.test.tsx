@@ -1,20 +1,29 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardAuthGuard } from "@/components/auth/dashboard-auth-guard";
 
 const useCurrentUserMock = vi.hoisted(() => vi.fn());
 const canAccessModuleMock = vi.hoisted(() => vi.fn());
 
-const { replaceMock, refreshMock, getSessionMock, onAuthStateChangeMock, signOutMock, pathnameState } = vi.hoisted(() => ({
+type AuthSession = {
+  access_token?: string;
+  user?: { id: string };
+} | null;
+
+type AuthCallback = (event: string, session: AuthSession) => void;
+
+const { replaceMock, refreshMock, getSessionMock, onAuthStateChangeMock, signOutMock, pathnameState, authListeners, unsubscribeMock } = vi.hoisted(() => ({
   replaceMock: vi.fn(),
   refreshMock: vi.fn(),
   getSessionMock: vi.fn(),
   onAuthStateChangeMock: vi.fn(),
   signOutMock: vi.fn(),
   pathnameState: { value: "/dashboard/driver" },
+  authListeners: [] as AuthCallback[],
+  unsubscribeMock: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -43,9 +52,28 @@ vi.mock("@/lib/supabase", () => ({
   },
 }));
 
+const validSession = {
+  access_token: "token",
+  user: { id: "driver-user" },
+};
+
+const emitAuthEvent = (event: string, session: AuthSession) => {
+  for (const listener of authListeners) {
+    listener(event, session);
+  }
+};
+
+const renderGuard = () =>
+  render(
+    <DashboardAuthGuard>
+      <div>Driver Content</div>
+    </DashboardAuthGuard>,
+  );
+
 describe("DashboardAuthGuard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    authListeners.length = 0;
     pathnameState.value = "/dashboard/driver";
 
     useCurrentUserMock.mockReturnValue({
@@ -59,20 +87,20 @@ describe("DashboardAuthGuard", () => {
 
     getSessionMock.mockResolvedValue({
       data: {
-        session: {
-          access_token: "token",
-          user: { id: "driver-user" },
-        },
+        session: validSession,
       },
       error: null,
     });
 
-    onAuthStateChangeMock.mockReturnValue({
-      data: {
-        subscription: {
-          unsubscribe: vi.fn(),
+    onAuthStateChangeMock.mockImplementation((callback: AuthCallback) => {
+      authListeners.push(callback);
+      return {
+        data: {
+          subscription: {
+            unsubscribe: unsubscribeMock,
+          },
         },
-      },
+      };
     });
 
     signOutMock.mockResolvedValue(undefined);
@@ -83,11 +111,7 @@ describe("DashboardAuthGuard", () => {
   });
 
   it("allows a correctly authorized driver to reach dashboard driver route", async () => {
-    render(
-      <DashboardAuthGuard>
-        <div>Driver Content</div>
-      </DashboardAuthGuard>,
-    );
+    renderGuard();
 
     await waitFor(() => {
       expect(screen.getByText("Driver Content")).toBeInTheDocument();
@@ -99,11 +123,7 @@ describe("DashboardAuthGuard", () => {
   it("renders access denied when route permission check fails on the role home", async () => {
     canAccessModuleMock.mockReturnValue(false);
 
-    render(
-      <DashboardAuthGuard>
-        <div>Driver Content</div>
-      </DashboardAuthGuard>,
-    );
+    renderGuard();
 
     await waitFor(() => {
       expect(screen.getByText("Access denied")).toBeInTheDocument();
@@ -138,11 +158,7 @@ describe("DashboardAuthGuard", () => {
   it("keeps sign out visible in denied state and signs out to login", async () => {
     canAccessModuleMock.mockReturnValue(false);
 
-    render(
-      <DashboardAuthGuard>
-        <div>Driver Content</div>
-      </DashboardAuthGuard>,
-    );
+    renderGuard();
 
     const signOutButton = await screen.findByRole("button", { name: "Sign Out" });
     fireEvent.click(signOutButton);
@@ -152,5 +168,201 @@ describe("DashboardAuthGuard", () => {
       expect(replaceMock).toHaveBeenCalledWith("/login");
       expect(refreshMock).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("does not redirect when getSession and INITIAL_SESSION both have a valid session", async () => {
+    renderGuard();
+
+    await waitFor(() => {
+      expect(screen.getByText("Driver Content")).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      emitAuthEvent("INITIAL_SESSION", validSession);
+      emitAuthEvent("SIGNED_IN", validSession);
+      emitAuthEvent("TOKEN_REFRESHED", validSession);
+    });
+
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("does not redirect when INITIAL_SESSION is null before getSession restores a valid session", async () => {
+    let resolveSession: ((value: { data: { session: typeof validSession }; error: null }) => void) | undefined;
+    getSessionMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSession = resolve;
+        }),
+    );
+
+    renderGuard();
+
+    await waitFor(() => {
+      expect(authListeners.length).toBe(1);
+    });
+
+    await act(async () => {
+      emitAuthEvent("INITIAL_SESSION", null);
+    });
+
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(screen.getByText("Checking Session")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveSession?.({
+        data: { session: validSession },
+        error: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Driver Content")).toBeInTheDocument();
+    });
+
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("redirects to login on SIGNED_OUT", async () => {
+    pathnameState.value = "/dashboard";
+    useCurrentUserMock.mockReturnValue({
+      userId: "ops-user",
+      roleKey: "administrator",
+      loadError: null,
+      isLoading: false,
+    });
+
+    render(
+      <DashboardAuthGuard>
+        <div>Dashboard Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Dashboard Content")).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      emitAuthEvent("SIGNED_OUT", null);
+    });
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/login?returnTo=%2Fdashboard");
+    });
+  });
+
+  it("redirects to login when initial getSession resolves with no session", async () => {
+    pathnameState.value = "/dashboard";
+    getSessionMock.mockResolvedValue({
+      data: { session: null },
+      error: null,
+    });
+
+    render(
+      <DashboardAuthGuard>
+        <div>Dashboard Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/login?returnTo=%2Fdashboard");
+    });
+  });
+
+  it("redirects to login when getSession fails or times out", async () => {
+    pathnameState.value = "/dashboard";
+    getSessionMock.mockRejectedValue(new Error("Supabase auth.getSession timed out."));
+
+    render(
+      <DashboardAuthGuard>
+        <div>Dashboard Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/login?returnTo=%2Fdashboard");
+    });
+  });
+
+  it("does not resubscribe to auth state when the dashboard pathname changes", async () => {
+    pathnameState.value = "/dashboard";
+    useCurrentUserMock.mockReturnValue({
+      userId: "ops-user",
+      roleKey: "administrator",
+      loadError: null,
+      isLoading: false,
+    });
+
+    const view = render(
+      <DashboardAuthGuard>
+        <div>Dashboard Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Dashboard Content")).toBeInTheDocument();
+    });
+
+    expect(onAuthStateChangeMock).toHaveBeenCalledTimes(1);
+
+    pathnameState.value = "/dashboard/reports/operational-summary";
+    view.rerender(
+      <DashboardAuthGuard>
+        <div>Dashboard Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Dashboard Content")).toBeInTheDocument();
+    });
+
+    expect(onAuthStateChangeMock).toHaveBeenCalledTimes(1);
+    expect(unsubscribeMock).not.toHaveBeenCalled();
+  });
+
+  it("uses the latest pathname in returnTo when SIGNED_OUT fires after navigation", async () => {
+    pathnameState.value = "/dashboard";
+    useCurrentUserMock.mockReturnValue({
+      userId: "ops-user",
+      roleKey: "administrator",
+      loadError: null,
+      isLoading: false,
+    });
+
+    const view = render(
+      <DashboardAuthGuard>
+        <div>Dashboard Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Dashboard Content")).toBeInTheDocument();
+    });
+
+    pathnameState.value = "/dashboard/reports/operational-summary";
+    view.rerender(
+      <DashboardAuthGuard>
+        <div>Dashboard Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    await act(async () => {
+      emitAuthEvent("SIGNED_OUT", null);
+    });
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/login?returnTo=%2Fdashboard%2Freports%2Foperational-summary");
+    });
+  });
+
+  it("unsubscribes the auth listener exactly once on unmount", async () => {
+    const view = renderGuard();
+
+    await waitFor(() => {
+      expect(onAuthStateChangeMock).toHaveBeenCalledTimes(1);
+    });
+
+    view.unmount();
+
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
   });
 });
