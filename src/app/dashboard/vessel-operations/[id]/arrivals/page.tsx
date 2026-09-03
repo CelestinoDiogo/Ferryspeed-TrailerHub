@@ -81,10 +81,10 @@ const getDateKey = (value?: string | null) => {
   }
 };
 
-const buildReturnTo = (pathname: string, searchParams: URLSearchParams) => {
+const buildReturnTo = (pathname: string, searchParams: URLSearchParams, fallback: string) => {
   const query = searchParams.toString();
   const candidate = query ? `${pathname}?${query}` : pathname;
-  return candidate.startsWith("/") && !candidate.startsWith("//") ? candidate : "/dashboard/vessel-operations";
+  return candidate.startsWith("/") && !candidate.startsWith("//") ? candidate : fallback;
 };
 
 const buildArrivalListSearchParams = (input: {
@@ -239,8 +239,9 @@ function VesselArrivalsPageContent() {
           priorityFilter,
           searchText,
         }),
+        `/dashboard/vessel-operations/${operationId}/arrivals`,
       ),
-    [customDate, dateFilter, pathname, priorityFilter, searchText, statusFilter],
+    [customDate, dateFilter, operationId, pathname, priorityFilter, searchText, statusFilter],
   );
 
   const visibleTrailers = useMemo(() => {

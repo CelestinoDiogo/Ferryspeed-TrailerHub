@@ -824,6 +824,17 @@ export const canStartVesselTrailerInspection = (trailer: VesselOperationalQueueI
   return stage === "reception_pending" || stage === "inspection_pending";
 };
 
+export function getVesselInspectionNavigationTrailers<
+  T extends VesselOperationalQueueInput & { id: string; trailer_number?: string | null },
+>(
+  trailers: T[],
+  currentTrailerId?: string | null,
+): T[] {
+  return sortVesselOperationTrailersForArrivals(trailers).filter(
+    (item) => item.id === currentTrailerId || canStartVesselTrailerInspection(item),
+  );
+}
+
 export const getVesselReceptionDate = (value?: string | null) => {
   const sourceValue = value ?? new Date().toISOString();
   return sourceValue.split("T")[0] ?? new Date().toISOString().split("T")[0];

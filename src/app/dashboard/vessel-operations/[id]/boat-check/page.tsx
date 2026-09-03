@@ -9,6 +9,7 @@ import { ConfirmReceptionModal } from "../components/confirm-reception-modal";
 import { useVesselReception } from "../hooks/use-vessel-reception";
 import { supabase } from "@/lib/supabase";
 import {
+  canStartVesselTrailerInspection,
   formatTemperatureReading,
   formatVesselDateTime,
   getTrailerTemperaturePair,
@@ -76,7 +77,7 @@ function VesselBoatCheckPageContent() {
           .single(),
         supabase
           .from("vessel_operation_trailers")
-          .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, load_status, load_description, temperature_required, expected_front_temperature, expected_rear_temperature, expected_temperature_unit, priority_level, priority_reason, planned_destination, planning_notes, status, arrived_at, arrival_status, arrival_confirmed_at, arrival_record_id, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
+          .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, load_status, load_description, temperature_required, expected_front_temperature, expected_rear_temperature, expected_temperature_unit, priority_level, priority_reason, planned_destination, planning_notes, status, arrived_at, discharged_at, arrival_status, arrival_confirmed_at, arrival_record_id, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
           .eq("vessel_operation_id", operationId)
           .order("created_at", { ascending: true }),
       ]);
@@ -162,13 +163,13 @@ function VesselBoatCheckPageContent() {
   }, [success]);
 
   const visibleTrailers = useMemo(() => {
-    return trailers.filter((item) => getVesselOperationalQueueStage(item) === "inspection_pending");
+    return trailers.filter((item) => canStartVesselTrailerInspection(item));
   }, [trailers]);
 
   const summary = useMemo<BoatCheckSummary>(() => {
     const arrived = trailers.filter((item) => getVesselOperationalQueueStage(item) === "reception_pending" || getVesselOperationalQueueStage(item) === "inspection_pending" || getVesselOperationalQueueStage(item) === "inspection_complete").length;
     const inspected = trailers.filter((item) => getVesselOperationalQueueStage(item) === "inspection_complete").length;
-    const pendingInspection = trailers.filter((item) => getVesselOperationalQueueStage(item) === "inspection_pending").length;
+    const pendingInspection = trailers.filter((item) => canStartVesselTrailerInspection(item)).length;
     const damages = trailers.filter((item) => item.has_damage).length;
     const temperatureAlerts = trailers.filter((item) => item.has_temperature_alert).length;
 
@@ -283,14 +284,14 @@ function VesselBoatCheckPageContent() {
 
         <section className="grid gap-4">
           {visibleTrailers.length === 0 ? (
-            <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-6 text-sm text-slate-300">No trailers are waiting for inspection. Confirm reception first.</div>
+            <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-6 text-sm text-slate-300">No trailers are waiting for inspection.</div>
           ) : (
             visibleTrailers.map((trailer) => {
               const isInspected = trailer.status === "inspected";
               const inspectionState = getVesselInspectionProgressState(trailer);
               const inspectionLabel = getVesselInspectionProgressLabel(inspectionState);
               const isReadOnly = operation.status === "completed" || operation.status === "cancelled";
-              const canStartInspection = !isReadOnly && getVesselOperationalQueueStage(trailer) === "inspection_pending";
+              const canStartInspection = !isReadOnly && canStartVesselTrailerInspection(trailer);
               const canConfirmReception = false;
               const inspectionActionLabel = trailer.inspection_started_at ? "Complete Inspection" : "Start Inspection";
 

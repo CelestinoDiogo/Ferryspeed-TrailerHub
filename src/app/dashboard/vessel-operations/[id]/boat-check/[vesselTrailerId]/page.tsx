@@ -9,6 +9,7 @@ import { supabase } from "@/lib/supabase";
 import {
   buildVesselSupabaseErrorMessage,
   formatVesselDateTime,
+  getVesselInspectionNavigationTrailers,
   getVesselInspectionProgressLabel,
   getVesselInspectionProgressState,
   getVesselPriorityClass,
@@ -60,6 +61,12 @@ type TrailerNavigationItem = {
   id: string;
   trailer_number: string | null;
   created_at: string | null;
+  arrival_status?: string | null;
+  status?: string | null;
+  discharged_at?: string | null;
+  arrival_record_id?: string | null;
+  inspection_started_at?: string | null;
+  inspection_completed_at?: string | null;
 };
 
 type DamageChoice = "no" | "yes";
@@ -368,7 +375,7 @@ function VesselInspectionPageContent() {
         loadInspectionPhotoRows(vesselTrailerId),
         supabase
           .from("vessel_operation_trailers")
-          .select("id, trailer_number, created_at")
+          .select("id, trailer_number, created_at, arrival_status, status, discharged_at, arrival_record_id, inspection_started_at, inspection_completed_at")
           .eq("vessel_operation_id", operationId)
           .order("created_at", { ascending: true }),
       ]);
@@ -490,36 +497,10 @@ function VesselInspectionPageContent() {
 
       setPhotos(resolvedPhotos);
 
-      const navigationItems = ((navigationResult.data ?? []) as TrailerNavigationItem[])
-        .sort((left, right) => {
-          const leftNumber = left.trailer_number?.trim() ?? "";
-          const rightNumber = right.trailer_number?.trim() ?? "";
-
-          if (!leftNumber && !rightNumber) {
-            return 0;
-          }
-
-          if (!leftNumber) {
-            return 1;
-          }
-
-          if (!rightNumber) {
-            return -1;
-          }
-
-          const byTrailer = leftNumber.localeCompare(rightNumber, undefined, {
-            numeric: true,
-            sensitivity: "base",
-          });
-
-          if (byTrailer !== 0) {
-            return byTrailer;
-          }
-
-          const leftCreated = new Date(left.created_at ?? 0).getTime();
-          const rightCreated = new Date(right.created_at ?? 0).getTime();
-          return leftCreated - rightCreated;
-        });
+      const navigationItems = getVesselInspectionNavigationTrailers(
+        (navigationResult.data ?? []) as TrailerNavigationItem[],
+        trailerRow.id,
+      );
 
       setTrailerNavigation(navigationItems);
 

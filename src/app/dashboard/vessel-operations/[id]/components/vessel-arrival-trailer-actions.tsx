@@ -64,7 +64,7 @@ export function VesselArrivalTrailerActions({
           href={inspectionHref}
           className="rounded-2xl bg-cyan-500 px-5 py-4 text-center text-lg font-semibold text-slate-950 hover:bg-cyan-400"
         >
-          Inspection
+          Checks
         </Link>
       ) : null}
 

@@ -3,6 +3,7 @@ import {
   canStartVesselTrailerInspection,
   computeVesselOperationSummary,
   getVesselArrivalWorkflowState,
+  getVesselInspectionNavigationTrailers,
   getVesselOperationalQueueStage,
   getVesselTrailerDischargedAt,
   getVesselTrailerReceptionAt,
@@ -273,5 +274,63 @@ describe("vessel inspection start eligibility", () => {
     expect(canStartVesselTrailerInspection(expected)).toBe(false);
     expect(canStartVesselTrailerInspection(completed)).toBe(false);
     expect(canStartVesselTrailerInspection(cancelled)).toBe(false);
+  });
+
+  it("keeps reception_pending and inspection_pending on the Checks queue and excludes completed trailers", () => {
+    const pendingDischarge = makeTrailer({ id: "pending" });
+    const receptionPending = makeTrailer({
+      id: "reception",
+      trailer_number: "PFC02",
+      arrival_status: "arrived",
+      discharged_at: "2026-08-24T08:00:00.000Z",
+    });
+    const inspectionPending = makeTrailer({
+      id: "inspection",
+      trailer_number: "PFC01",
+      arrival_status: "arrived",
+      discharged_at: "2026-08-24T08:00:00.000Z",
+      arrival_record_id: "arrival-1",
+    });
+    const completed = makeTrailer({
+      id: "complete",
+      status: "inspected",
+      arrival_status: "arrived",
+      arrival_record_id: "arrival-1",
+      inspection_completed_at: "2026-08-24T09:00:00.000Z",
+    });
+
+    expect(canStartVesselTrailerInspection(receptionPending)).toBe(true);
+    expect(canStartVesselTrailerInspection(inspectionPending)).toBe(true);
+    expect(canStartVesselTrailerInspection(completed)).toBe(false);
+
+    const navigation = getVesselInspectionNavigationTrailers(
+      [completed, pendingDischarge, inspectionPending, receptionPending],
+      receptionPending.id,
+    );
+
+    expect(navigation.map((item) => item.id)).toEqual(["inspection", "reception"]);
+    expect(navigation.every((item) => item.id !== pendingDischarge.id && item.id !== completed.id)).toBe(true);
+  });
+
+  it("keeps the current trailer in inspection navigation even if it is already complete", () => {
+    const completed = makeTrailer({
+      id: "complete",
+      trailer_number: "PFC02",
+      status: "inspected",
+      arrival_status: "arrived",
+      arrival_record_id: "arrival-1",
+      inspection_completed_at: "2026-08-24T09:00:00.000Z",
+    });
+    const checkable = makeTrailer({
+      id: "checkable",
+      trailer_number: "PFC03",
+      arrival_status: "arrived",
+      discharged_at: "2026-08-24T08:00:00.000Z",
+    });
+
+    expect(getVesselInspectionNavigationTrailers([completed, checkable], completed.id).map((item) => item.id)).toEqual([
+      "complete",
+      "checkable",
+    ]);
   });
 });
