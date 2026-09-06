@@ -1,0 +1,68 @@
+-- True two-session concurrency harness for migration 072.
+-- NOT run by Vitest. Do not treat mocked JS tests as this file.
+--
+-- Prerequisites:
+--   070, 071, 072 applied to the target database.
+--   Two psql sessions against the same database.
+--   One Empty, uncommitted trailer id (not departed, no active Export, no active Delivery).
+--
+-- Replace these placeholders before running:
+--   :trailer_id
+--   :allocation_a_customer  (session 1 Export)
+--   :delivery_date          (e.g. 2026-09-06)
+--
+-- Expected for every case: exactly one transaction commits a reserving row.
+-- Loser receives a controlled exception:
+--   This trailer already has an active export allocation.
+--   This trailer already has an active delivery booking.
+--   Trailer is reserved for Delivery.
+-- Dual-active final state is a FAIL.
+--
+-- CASE A — Export CREATE vs Delivery CREATE
+-- Session 1:
+--   begin;
+--   select * from public.create_export_allocation(
+--     :'trailer_id'::uuid, 'Concurrency Export A', :'delivery_date'::date
+--   );
+--   -- pause
+-- Session 2:
+--   begin;
+--   select * from public.create_delivery_booking(
+--     :'trailer_id'::uuid, :'delivery_date'::date
+--   );
+-- Session 1: commit;
+-- Session 2: commit;
+-- Then:
+--   select
+--     (select count(*) from public.export_allocations
+--       where trailer_id = :'trailer_id'::uuid
+--         and status in ('allocated','delivered_empty','waiting_loading','collected_loaded','collected_by_haulier','loading','loaded')) as active_exports,
+--     (select count(*) from public.delivery_bookings
+--       where trailer_id = :'trailer_id'::uuid
+--         and status not in ('collected','cancelled')) as active_deliveries;
+-- Expect (active_exports + active_deliveries) = 1.
+--
+-- CASE B — reverse start order (Delivery first, Export concurrent)
+-- Same probes, swap session start order. Expect still exactly one winner.
+--
+-- CASE C — Delivery CREATE vs Delivery CREATE
+-- Two sessions both call create_delivery_booking for the same trailer.
+-- Expect one success and one 'This trailer already has an active delivery booking.'
+--   select count(*) from public.delivery_bookings
+--     where trailer_id = :'trailer_id'::uuid
+--       and status not in ('collected','cancelled');
+-- Expect 1.
+--
+-- CASE D — Export assign vs Delivery CREATE
+-- Prepare an unassigned Export (trailer_id null, status allocated).
+-- Session 1: select * from public.assign_export_allocation_trailer(:allocation_id, :'trailer_id'::uuid);
+-- Session 2: select * from public.create_delivery_booking(:'trailer_id'::uuid, :'delivery_date'::date);
+-- Expect exactly one reserving job.
+--
+-- CASE E — Delivery reactivation vs Export CREATE
+-- Prepare a collected Delivery on the trailer (released).
+-- Session 1: select * from public.reactivate_delivery_booking(:booking_id, 'scheduled');
+-- Session 2: select * from public.create_export_allocation(:'trailer_id'::uuid, 'Concurrency Export E', :'delivery_date'::date);
+-- Expect exactly one reserving job.
+--
+-- Cleanup: cancel/complete the winning test rows. Do not delete historical operational data.

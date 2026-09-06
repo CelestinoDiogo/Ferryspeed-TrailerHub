@@ -27,6 +27,10 @@ import {
 import { resolveDeliveredWithEscortOnCompletion, shouldShowEscortBadge } from "@/lib/operations/escort-flags";
 import { EscortBadge, EscortYesNoField } from "@/components/operations/escort-flag-controls";
 import { advanceDeliveryBookingLifecycle, isDeliveryLifecycleAdvance } from "@/lib/operations/delivery-lifecycle";
+import {
+  isDeliveryReservationReactivation,
+  reactivateDeliveryBooking,
+} from "@/lib/delivery-booking-availability";
 
 // ============================================================================
 // Types
@@ -280,7 +284,12 @@ export default function DeliveryDetailsPage() {
       const performedBy = authData.user?.email ?? authData.user?.id ?? null;
       let lifecycleBooking: Pick<DeliveryBooking, "status" | "delivered_at" | "waiting_collection_since" | "delivered_with_escort"> | null = null;
 
-      if (isDeliveryLifecycleAdvance(prevStatus, newStatus)) {
+      if (isDeliveryReservationReactivation(prevStatus, newStatus)) {
+        await reactivateDeliveryBooking(supabase, {
+          bookingId: booking.id,
+          targetStatus: newStatus,
+        });
+      } else if (isDeliveryLifecycleAdvance(prevStatus, newStatus)) {
         const updated = await advanceDeliveryBookingLifecycle(supabase, {
           bookingId: booking.id,
           expectedCurrentStatus: prevStatus,

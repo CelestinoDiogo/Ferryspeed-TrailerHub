@@ -20,9 +20,9 @@ const assignSource = readFileSync(
 );
 
 describe("Existing Export Operations remain independent of Trailer Request", () => {
-  it("keeps manual New Export creating allocations directly", () => {
-    expect(newExportSource).toContain('.from("export_allocations")');
-    expect(newExportSource).toContain("insert(insertPayload)");
+  it("keeps manual New Export creating allocations through the server CREATE path", () => {
+    expect(newExportSource).toContain("/api/export-allocations/create");
+    expect(newExportSource).not.toContain("insert(insertPayload)");
     expect(newExportSource).not.toContain("trailer_request_lines");
     expect(newExportSource).not.toContain("allocate_trailer_request_line");
   });
@@ -37,7 +37,7 @@ describe("Existing Export Operations remain independent of Trailer Request", () 
 
   it("keeps assign-later on unassigned Export allocations", () => {
     expect(assignSource).toContain("assignExportAllocationTrailer");
-    expect(assignSource).toContain("isTrailerAvailableForNewExportAllocation");
+    expect(assignSource).toContain('rpc("assign_export_allocation_trailer"');
     expect(assignSource).not.toContain("trailer_request_lines");
   });
 });

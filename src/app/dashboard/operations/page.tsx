@@ -13,6 +13,10 @@ import {
   formatCollectionDuration,
 } from "@/lib/collection-aging";
 import { advanceDeliveryBookingLifecycle, isDeliveryLifecycleAdvance } from "@/lib/operations/delivery-lifecycle";
+import {
+  isDeliveryReservationReactivation,
+  reactivateDeliveryBooking,
+} from "@/lib/delivery-booking-availability";
 
 // ============================================================================
 // Types
@@ -621,7 +625,18 @@ export default function OperationsPage() {
         throw new Error("Use Collected Loaded or Collected Empty to complete customer collection.");
       }
 
-      if (isDeliveryLifecycleAdvance(currentStatus, newStatus)) {
+      if (isDeliveryReservationReactivation(currentStatus, newStatus)) {
+        const updated = await reactivateDeliveryBooking(supabase, {
+          bookingId,
+          targetStatus: newStatus,
+        });
+        setAllBookings((prev) =>
+          prev.map((b) => (b.id === bookingId ? { ...b, status: updated.status } : b))
+        );
+        setTodayDeliveries((prev) =>
+          prev.map((b) => (b.id === bookingId ? { ...b, status: updated.status } : b))
+        );
+      } else if (isDeliveryLifecycleAdvance(currentStatus, newStatus)) {
         const { data: authData } = await supabase.auth.getUser();
         const updated = await advanceDeliveryBookingLifecycle(supabase, {
           bookingId,

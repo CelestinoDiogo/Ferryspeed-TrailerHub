@@ -5,6 +5,7 @@ import { loadActiveDriverForUser, type DriverRow } from "@/lib/driver-access";
 import { calculateCollectionAging, type AgingLevel } from "@/lib/collection-aging";
 import { resolveDeliveredWithEscortOnCompletion } from "@/lib/operations/escort-flags";
 import { advanceDeliveryBookingLifecycle, isDeliveryLifecycleAdvance } from "@/lib/operations/delivery-lifecycle";
+import { isDeliveryReservationReactivation } from "@/lib/delivery-booking-availability";
 
 type RouteSupabase = SupabaseClient<Database>;
 type DeliveryBookingRow = Database["public"]["Tables"]["delivery_bookings"]["Row"];
@@ -478,6 +479,10 @@ export async function applyDriverTaskAction(input: {
     }
 
     return updated as DeliveryBookingRow;
+  }
+
+  if (isDeliveryReservationReactivation(row.status, transition.nextStatus)) {
+    throw new Error("Driver Mobile cannot reactivate a released delivery booking.");
   }
 
   const patch: Database["public"]["Tables"]["delivery_bookings"]["Update"] = {

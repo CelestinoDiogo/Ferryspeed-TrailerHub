@@ -36,6 +36,10 @@ import {
 } from "@/lib/operations/escort-flags";
 import { EscortBadge, EscortFilterButtons } from "@/components/operations/escort-flag-controls";
 import { advanceDeliveryBookingLifecycle, isDeliveryLifecycleAdvance } from "@/lib/operations/delivery-lifecycle";
+import {
+  isDeliveryReservationReactivation,
+  reactivateDeliveryBooking,
+} from "@/lib/delivery-booking-availability";
 
 type DeliveryBooking = {
   id: string;
@@ -268,6 +272,18 @@ function DeliveriesPageContent() {
             deliveredWithEscort: booking.delivered_with_escort,
           })
         : booking.delivered_with_escort ?? false;
+
+      if (isDeliveryReservationReactivation(currentStatus, newStatus)) {
+        const updated = await reactivateDeliveryBooking(supabase, {
+          bookingId,
+          targetStatus: newStatus,
+        });
+        setBookings((prev) =>
+          prev.map((b) => (b.id === bookingId ? { ...b, status: updated.status } : b)),
+        );
+        setNotice(`Booking moved to ${statusLabel(updated.status)}.`);
+        return;
+      }
 
       if (isDeliveryLifecycleAdvance(currentStatus, newStatus)) {
         const { data: authData } = await supabase.auth.getUser();

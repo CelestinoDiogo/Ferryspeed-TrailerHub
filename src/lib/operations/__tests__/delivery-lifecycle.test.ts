@@ -60,4 +60,12 @@ describe("Delivery lifecycle entry points", () => {
       expect(source).toContain("advanceDeliveryBookingLifecycle");
     }
   });
+
+  it("does not treat collected/cancelled to reserving as a normal lifecycle advance", () => {
+    expect(isDeliveryLifecycleAdvance("collected", "ready")).toBe(true);
+    expect(readFileSync(path.resolve(process.cwd(), "src/app/dashboard/deliveries/[id]/page.tsx"), "utf8"))
+      .toContain("isDeliveryReservationReactivation(prevStatus, newStatus)");
+    expect(readFileSync(path.resolve(process.cwd(), "src/app/dashboard/deliveries/page.tsx"), "utf8"))
+      .toContain("isDeliveryReservationReactivation(currentStatus, newStatus)");
+  });
 });

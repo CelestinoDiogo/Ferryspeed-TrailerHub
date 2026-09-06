@@ -128,11 +128,115 @@ class QueryMock {
 
 const createSupabaseMock = (tables: Record<string, QueryRow[]>) => {
   const insertsByTable: Record<string, QueryRow[]> = {};
+  const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
   return {
     insertsByTable,
     tables,
+    rpcCalls,
     from(table: string) {
       return new QueryMock(table, tables, insertsByTable);
+    },
+    rpc(fn: string, args: Record<string, unknown>) {
+      rpcCalls.push({ fn, args });
+
+      const trailerId = String(args.p_trailer_id ?? "");
+      const trailer = (tables.trailers ?? []).find((row) => row.id === trailerId);
+
+      const rejectIfUnavailable = () => {
+        if (!trailer) {
+          return { data: null, error: { message: "Trailer was not found." } };
+        }
+
+        if (trailer.departure_date) {
+          return { data: null, error: { message: "Trailer is no longer available for Export allocation." } };
+        }
+
+        if (String(trailer.load_status ?? "").trim().toLowerCase() !== "empty") {
+          return { data: null, error: { message: "Trailer is no longer Empty." } };
+        }
+
+        const activeExport = (tables.export_allocations ?? []).some((row) =>
+          row.trailer_id === trailerId
+          && row.id !== args.p_allocation_id
+          && ["allocated", "delivered_empty", "waiting_loading", "collected_loaded"].includes(String(row.status)),
+        );
+        if (activeExport) {
+          return { data: null, error: { message: "This trailer already has an active export allocation." } };
+        }
+
+        const reservedDelivery = (tables.delivery_bookings ?? []).some((row) =>
+          row.trailer_id === trailerId
+          && !["collected", "cancelled"].includes(String(row.status ?? "").toLowerCase()),
+        );
+        if (reservedDelivery) {
+          return { data: null, error: { message: "Trailer is reserved for Delivery." } };
+        }
+
+        return null;
+      };
+
+      if (fn === "create_export_allocation") {
+        const rejected = rejectIfUnavailable();
+        if (rejected) {
+          return Promise.resolve(rejected);
+        }
+
+        const created = {
+          id: `rpc-${(tables.export_allocations ?? []).length + 1}`,
+          trailer_id: trailerId,
+          trailer_number: trailer?.trailer_number ?? null,
+          customer: args.p_customer,
+          collection_address: args.p_collection_address ?? null,
+          haulier: args.p_haulier ?? null,
+          booking_reference: args.p_booking_reference ?? null,
+          load_type: args.p_load_type ?? null,
+          collection_date: args.p_collection_date,
+          expected_return_at: args.p_expected_return_at ?? null,
+          priority: args.p_priority ?? "normal",
+          notes: args.p_notes ?? null,
+          status: "allocated",
+        };
+        tables.export_allocations = [...(tables.export_allocations ?? []), created];
+        return Promise.resolve({
+          data: [{
+            allocation_id: created.id,
+            trailer_id: trailerId,
+            trailer_number: created.trailer_number,
+            allocation_status: "allocated",
+          }],
+          error: null,
+        });
+      }
+
+      if (fn === "assign_export_allocation_trailer") {
+        const allocation = (tables.export_allocations ?? []).find((row) => row.id === args.p_allocation_id);
+        if (!allocation) {
+          return Promise.resolve({ data: null, error: { message: "Export allocation was not found." } });
+        }
+
+        const rejected = rejectIfUnavailable();
+        if (rejected) {
+          return Promise.resolve(rejected);
+        }
+
+        const previousTrailerId = (allocation.trailer_id as string | null) ?? null;
+        const previousTrailerNumber = (allocation.trailer_number as string | null) ?? null;
+        allocation.trailer_id = trailerId;
+        allocation.trailer_number = trailer?.trailer_number ?? null;
+
+        return Promise.resolve({
+          data: [{
+            allocation_id: allocation.id,
+            trailer_id: trailerId,
+            trailer_number: trailer?.trailer_number ?? null,
+            previous_trailer_id: previousTrailerId,
+            previous_trailer_number: previousTrailerNumber,
+          }],
+          error: null,
+        });
+      }
+
+      return Promise.resolve({ data: null, error: { message: `Unknown RPC ${fn}` } });
     },
   };
 };
@@ -184,14 +288,17 @@ describe("persistExportAllocationImport unassigned rows", () => {
     expect(result.created.filter((row) => row.unassigned)).toHaveLength(2);
     expect(result.blockedUnassigned).toEqual([]);
     expect(supabase.insertsByTable.trailers ?? []).toEqual([]);
+    expect(supabase.rpcCalls).toEqual([
+      expect.objectContaining({
+        fn: "create_export_allocation",
+        args: expect.objectContaining({
+          p_trailer_id: "trailer-eligible",
+          p_customer: "Acme Exports",
+        }),
+      }),
+    ]);
     expect(supabase.insertsByTable.export_allocations).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          trailer_id: "trailer-eligible",
-          trailer_number: "PRO810",
-          customer: "Acme Exports",
-          status: "allocated",
-        }),
         expect.objectContaining({
           trailer_id: null,
           trailer_number: null,
@@ -208,6 +315,63 @@ describe("persistExportAllocationImport unassigned rows", () => {
         }),
       ]),
     );
+    expect(supabase.insertsByTable.export_allocations).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          trailer_id: "trailer-eligible",
+          customer: "Acme Exports",
+        }),
+      ]),
+    );
+    expect(supabase.tables.export_allocations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          trailer_id: "trailer-eligible",
+          trailer_number: "PRO810",
+          customer: "Acme Exports",
+          status: "allocated",
+        }),
+      ]),
+    );
+  });
+
+  it("rejects assigned persist when SQL CREATE reports stale Delivery", async () => {
+    const supabase = createSupabaseMock({
+      trailers: [eligibleTrailer],
+      delivery_bookings: [],
+      export_allocations: [],
+    });
+    supabase.rpc = async () => ({
+      data: null,
+      error: { message: "Trailer is reserved for Delivery." },
+    });
+
+    await expect(persistExportAllocationImport({
+      supabase: supabase as never,
+      operatorName: "Operator",
+      rows: [{ trailerNumber: "PRO810", customer: "Acme Exports", collectionDate: "2026-08-21" }],
+    })).rejects.toMatchObject({
+      name: "TrailerJobConflictError",
+      message: TRAILER_RESERVED_FOR_DELIVERY_MESSAGE,
+    });
+  });
+
+  it("rejects assigned persist when SQL CREATE reports the trailer is no longer Empty", async () => {
+    const supabase = createSupabaseMock({
+      trailers: [eligibleTrailer],
+      delivery_bookings: [],
+      export_allocations: [],
+    });
+    supabase.rpc = async () => ({
+      data: null,
+      error: { message: "Trailer is no longer Empty." },
+    });
+
+    await expect(persistExportAllocationImport({
+      supabase: supabase as never,
+      operatorName: "Operator",
+      rows: [{ trailerNumber: "PRO810", customer: "Acme Exports", collectionDate: "2026-08-21" }],
+    })).rejects.toThrow("Trailer is no longer Empty.");
   });
 });
 

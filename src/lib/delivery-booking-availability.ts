@@ -9,36 +9,23 @@ import {
   TRAILER_ACTIVE_EXPORT_ALLOCATION_MESSAGE,
   TrailerJobConflictError,
 } from "@/lib/trailer-job-eligibility";
+import { isActiveDeliveryBookingStatus, DELIVERY_BOOKING_RELEASE_STATUS_QUERY } from "@/lib/delivery-booking-status";
+
+export {
+  DELIVERY_BOOKING_ACTIVE_STATUSES,
+  DELIVERY_BOOKING_RELEASE_STATUS_QUERY,
+  DELIVERY_BOOKING_RELEASE_STATUSES,
+  DELIVERY_BOOKING_STATUSES,
+  isActiveDeliveryBookingStatus,
+  isDeliveryReservationReactivation,
+  isReleasedDeliveryBookingStatus,
+  normalizeDeliveryBookingStatus,
+  type DeliveryBookingActiveStatus,
+  type DeliveryBookingReleaseStatus,
+  type DeliveryBookingStatus,
+} from "@/lib/delivery-booking-status";
 
 type TrailerHubSupabaseClient = SupabaseClient<Database>;
-
-export const DELIVERY_BOOKING_STATUSES = [
-  "scheduled",
-  "ready",
-  "on_delivery",
-  "delivered",
-  "waiting_collection",
-  "collected",
-  "cancelled",
-] as const;
-
-export type DeliveryBookingStatus = (typeof DELIVERY_BOOKING_STATUSES)[number];
-
-export const DELIVERY_BOOKING_RELEASE_STATUSES = ["collected", "cancelled"] as const;
-
-export type DeliveryBookingReleaseStatus = (typeof DELIVERY_BOOKING_RELEASE_STATUSES)[number];
-
-export const DELIVERY_BOOKING_ACTIVE_STATUSES = [
-  "scheduled",
-  "ready",
-  "on_delivery",
-  "delivered",
-  "waiting_collection",
-] as const;
-
-export type DeliveryBookingActiveStatus = (typeof DELIVERY_BOOKING_ACTIVE_STATUSES)[number];
-
-export const DELIVERY_BOOKING_RELEASE_STATUS_QUERY = '("collected","cancelled")';
 
 export const TRAILER_ACTIVE_DELIVERY_BOOKING_CODE = "TRAILER_ACTIVE_DELIVERY_BOOKING";
 
@@ -82,24 +69,6 @@ export class DeliveryBookingAvailabilityError extends Error {
     super(message);
     this.name = "DeliveryBookingAvailabilityError";
   }
-}
-
-export function normalizeDeliveryBookingStatus(status?: string | null) {
-  return (status ?? "").trim().toLowerCase();
-}
-
-export function isReleasedDeliveryBookingStatus(status?: string | null) {
-  const normalized = normalizeDeliveryBookingStatus(status);
-  return DELIVERY_BOOKING_RELEASE_STATUSES.includes(normalized as DeliveryBookingReleaseStatus);
-}
-
-export function isActiveDeliveryBookingStatus(status?: string | null) {
-  const normalized = normalizeDeliveryBookingStatus(status);
-  if (!normalized) {
-    return false;
-  }
-
-  return !isReleasedDeliveryBookingStatus(normalized);
 }
 
 export function getTrailerIdsReservedByActiveDeliveryBookings(
@@ -232,6 +201,40 @@ export async function findActiveDeliveryBookingForTrailer(
   return data as ActiveDeliveryBookingRef;
 }
 
+const firstRow = <T,>(data: T[] | T | null | undefined): T | null => {
+  if (Array.isArray(data)) {
+    return data[0] ?? null;
+  }
+
+  return data ?? null;
+};
+
+export function mapDeliveryReservationRpcError(message?: string | null): Error {
+  const raw = (message ?? "").trim();
+  const normalized = raw.toLowerCase();
+
+  if (!raw) {
+    return new Error("Unable to save delivery booking.");
+  }
+
+  if (normalized.includes("already has an active export") || normalized.includes("already allocated to export")) {
+    return new TrailerJobConflictError(
+      TRAILER_ACTIVE_EXPORT_ALLOCATION_CODE,
+      TRAILER_ACTIVE_EXPORT_ALLOCATION_MESSAGE,
+    );
+  }
+
+  if (
+    normalized.includes("already has an active delivery")
+    || normalized.includes("reserved for delivery")
+    || normalized.includes("active delivery booking")
+  ) {
+    return new DeliveryBookingAvailabilityError();
+  }
+
+  return new Error(raw);
+}
+
 export async function assertTrailerAvailableForNewDeliveryBooking(
   supabaseClient: TrailerHubSupabaseClient,
   trailerId: string,
@@ -256,30 +259,46 @@ export async function createDeliveryBookingIfTrailerAvailable(
   supabaseClient: TrailerHubSupabaseClient,
   payload: DeliveryBookingInsertPayload,
 ) {
-  await assertTrailerAvailableForNewDeliveryBooking(supabaseClient, payload.trailer_id);
+  const { data, error } = await supabaseClient.rpc("create_delivery_booking", {
+    p_trailer_id: payload.trailer_id,
+    p_delivery_date: payload.delivery_date,
+    p_driver_id: payload.driver_id ?? null,
+    p_delivery_time: payload.delivery_time ?? null,
+    p_customer: payload.customer ?? null,
+    p_consignee: payload.consignee ?? null,
+    p_delivery_location: payload.delivery_location ?? null,
+    p_booking_reference: payload.booking_reference ?? null,
+    p_escort_required: payload.escort_required ?? false,
+    p_status: payload.status ?? "scheduled",
+    p_notes: payload.notes ?? null,
+  });
 
-  const { data, error } = await supabaseClient
-    .from("delivery_bookings")
-    .insert({
-      trailer_id: payload.trailer_id,
-      driver_id: payload.driver_id ?? null,
-      delivery_date: payload.delivery_date,
-      delivery_time: payload.delivery_time ?? null,
-      customer: payload.customer ?? null,
-      consignee: payload.consignee ?? null,
-      delivery_location: payload.delivery_location ?? null,
-      booking_reference: payload.booking_reference ?? null,
-      escort_required: payload.escort_required ?? false,
-      delivered_with_escort: false,
-      status: payload.status ?? "scheduled",
-      notes: payload.notes ?? null,
-    })
-    .select("id")
-    .single();
+  const row = firstRow(data);
 
-  if (error) {
-    throw new Error(error.message || "Unable to create delivery booking.");
+  if (error || !row?.booking_id) {
+    throw mapDeliveryReservationRpcError(error?.message || "Unable to create delivery booking.");
   }
 
-  return data;
+  return { id: row.booking_id };
+}
+
+export async function reactivateDeliveryBooking(
+  supabaseClient: TrailerHubSupabaseClient,
+  input: { bookingId: string; targetStatus: string },
+) {
+  const { data, error } = await supabaseClient.rpc("reactivate_delivery_booking", {
+    p_booking_id: input.bookingId,
+    p_target_status: input.targetStatus,
+  });
+
+  const row = firstRow(data);
+
+  if (error || !row?.booking_id) {
+    throw mapDeliveryReservationRpcError(error?.message || "Unable to reactivate delivery booking.");
+  }
+
+  return {
+    id: row.booking_id,
+    status: row.booking_status,
+  };
 }

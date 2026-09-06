@@ -9,6 +9,7 @@ import {
   DELIVERY_BOOKING_RELEASE_STATUSES,
   excludeTrailersReservedByActiveDeliveryBookings,
   isActiveDeliveryBookingStatus,
+  isDeliveryReservationReactivation,
   isReleasedDeliveryBookingStatus,
   listTrailersAvailableForDeliveryBooking,
   TRAILER_ACTIVE_DELIVERY_BOOKING_CODE,
@@ -91,6 +92,13 @@ describe("delivery booking availability statuses", () => {
     }
   });
 
+  it("treats collected/cancelled -> reserving as a new reservation", () => {
+    expect(isDeliveryReservationReactivation("collected", "scheduled")).toBe(true);
+    expect(isDeliveryReservationReactivation("cancelled", "ready")).toBe(true);
+    expect(isDeliveryReservationReactivation("scheduled", "ready")).toBe(false);
+    expect(isDeliveryReservationReactivation("collected", "cancelled")).toBe(false);
+  });
+
   it("releases a trailer only when the booking is collected or cancelled", () => {
     for (const status of DELIVERY_BOOKING_RELEASE_STATUSES) {
       expect(isActiveDeliveryBookingStatus(status)).toBe(false);
@@ -153,7 +161,7 @@ describe("delivery booking availability queries", () => {
     trailers,
     bookings: [] as BookingRow[],
     exports: [] as Array<{ id: string; trailer_id: string; status: string }>,
-    inserted: [] as Array<Record<string, unknown>>,
+    rpcCalls: [] as Array<{ fn: string; args: Record<string, unknown> }>,
   };
 
   const supabase = {
@@ -163,18 +171,7 @@ describe("delivery booking availability queries", () => {
       }
 
       if (table === "delivery_bookings") {
-        const chain = createThenChain(() => ({ data: store.bookings.filter((row) => isActiveDeliveryBookingStatus(row.status)), error: null }));
-        return {
-          ...chain,
-          insert: vi.fn((payload: Record<string, unknown>) => {
-            store.inserted.push(payload);
-            return {
-              select: vi.fn(() => ({
-                single: vi.fn(async () => ({ data: { id: "booking-new" }, error: null })),
-              })),
-            };
-          }),
-        };
+        return createThenChain(() => ({ data: store.bookings.filter((row) => isActiveDeliveryBookingStatus(row.status)), error: null }));
       }
 
       if (table === "export_allocations") {
@@ -183,12 +180,49 @@ describe("delivery booking availability queries", () => {
 
       throw new Error(`Unexpected table: ${table}`);
     },
+    rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => {
+      store.rpcCalls.push({ fn, args });
+
+      if (fn === "create_delivery_booking") {
+        const trailerId = String(args.p_trailer_id ?? "");
+        const hasActiveDelivery = store.bookings.some(
+          (row) => row.trailer_id === trailerId && isActiveDeliveryBookingStatus(row.status),
+        );
+        if (hasActiveDelivery) {
+          return { data: null, error: { message: "This trailer already has an active delivery booking." } };
+        }
+
+        const hasActiveExport = store.exports.some((row) => row.trailer_id === trailerId);
+        if (hasActiveExport) {
+          return { data: null, error: { message: "This trailer already has an active export allocation." } };
+        }
+
+        return { data: [{ booking_id: "booking-new" }], error: null };
+      }
+
+      if (fn === "reactivate_delivery_booking") {
+        const hasActiveExport = store.exports.length > 0;
+        if (hasActiveExport) {
+          return { data: null, error: { message: "This trailer already has an active export allocation." } };
+        }
+
+        const hasOtherActive = store.bookings.some((row) => isActiveDeliveryBookingStatus(row.status));
+        if (hasOtherActive) {
+          return { data: null, error: { message: "This trailer already has an active delivery booking." } };
+        }
+
+        return { data: [{ booking_id: String(args.p_booking_id), booking_status: args.p_target_status }], error: null };
+      }
+
+      return { data: null, error: { message: `Unknown RPC ${fn}` } };
+    }),
   } as unknown as SupabaseClient<Database>;
 
   beforeEach(() => {
     store.bookings = [];
     store.exports = [];
-    store.inserted = [];
+    store.rpcCalls = [];
+    vi.mocked(supabase.rpc).mockClear();
   });
 
   it("excludes reserved trailers from the persisted available list used after refresh", async () => {
@@ -224,7 +258,9 @@ describe("delivery booking availability queries", () => {
       message: TRAILER_ACTIVE_DELIVERY_BOOKING_MESSAGE,
     });
 
-    expect(store.inserted).toHaveLength(0);
+    expect(store.rpcCalls).toEqual([
+      expect.objectContaining({ fn: "create_delivery_booking" }),
+    ]);
   });
 
   it("creates a booking when the trailer has only released history", async () => {
@@ -240,10 +276,13 @@ describe("delivery booking availability queries", () => {
     });
 
     expect(created).toEqual({ id: "booking-new" });
-    expect(store.inserted).toHaveLength(1);
-    expect(store.inserted[0]).toMatchObject({
-      trailer_id: "trailer-loaded-free",
-      delivery_date: "2026-08-21",
+    expect(store.rpcCalls[0]).toMatchObject({
+      fn: "create_delivery_booking",
+      args: {
+        p_trailer_id: "trailer-loaded-free",
+        p_delivery_date: "2026-08-21",
+        p_status: "scheduled",
+      },
     });
   });
 
@@ -262,8 +301,6 @@ describe("delivery booking availability queries", () => {
       code: "TRAILER_ACTIVE_EXPORT_ALLOCATION",
     });
 
-    expect(store.inserted).toHaveLength(0);
-
     const available = await listTrailersAvailableForDeliveryBooking(supabase);
     expect(available.map((trailer) => trailer.id)).not.toContain("trailer-empty-free");
   });
@@ -277,11 +314,19 @@ describe("delivery booking availability source contracts", () => {
     expect(source).not.toContain('.is("departure_date", null)');
   });
 
+  it("creates through the SQL reservation RPC rather than a client table insert", () => {
+    const source = readFileSync(new URL("../delivery-booking-availability.ts", import.meta.url), "utf8");
+    expect(source).toContain('rpc("create_delivery_booking"');
+    expect(source).toContain('rpc("reactivate_delivery_booking"');
+    expect(source).not.toContain(".insert({");
+  });
+
   it("queries persisted delivery bookings rather than load_status alone", () => {
     const source = readFileSync(new URL("../delivery-booking-availability.ts", import.meta.url), "utf8");
+    const statusSource = readFileSync(new URL("../delivery-booking-status.ts", import.meta.url), "utf8");
     expect(source).toContain('.from("delivery_bookings")');
     expect(source).toContain("DELIVERY_BOOKING_RELEASE_STATUS_QUERY");
-    expect(source).toContain(DELIVERY_BOOKING_RELEASE_STATUS_QUERY);
+    expect(statusSource).toContain(DELIVERY_BOOKING_RELEASE_STATUS_QUERY);
     expect(source).not.toContain("load_status");
   });
 });
