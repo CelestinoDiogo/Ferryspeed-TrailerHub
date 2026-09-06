@@ -99,17 +99,83 @@ describe("canonical Export availability", () => {
   it("keeps an Empty unallocated Compound trailer available", () => {
     expect(isTrailerAvailableForNewExportAllocation(compoundTrailer, {})).toBe(true);
   });
+
+  it("blocks Loaded with or without Delivery", () => {
+    expect(
+      isTrailerAvailableForNewExportAllocation({ ...compoundTrailer, load_status: "Loaded" }, {}),
+    ).toBe(false);
+    expect(
+      isTrailerAvailableForNewExportAllocation(
+        { ...compoundTrailer, load_status: "Loaded" },
+        { activeDeliveryStatus: "scheduled" },
+      ),
+    ).toBe(false);
+  });
+
+  it("blocks Empty trailers with active Delivery statuses, including scheduled and ready", () => {
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "scheduled" }),
+    ).toBe(false);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "ready" }),
+    ).toBe(false);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "on_delivery" }),
+    ).toBe(false);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "delivered" }),
+    ).toBe(false);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "waiting_collection" }),
+    ).toBe(false);
+  });
+
+  it("does not treat collected or cancelled Delivery as a block by itself", () => {
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "collected" }),
+    ).toBe(true);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "cancelled" }),
+    ).toBe(true);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, {
+        hasActiveDelivery: false,
+        activeDeliveryStatus: "collected",
+      }),
+    ).toBe(true);
+  });
+
+  it("blocks when hasActiveDelivery is true even without a status", () => {
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { hasActiveDelivery: true }),
+    ).toBe(false);
+  });
+
+  it("blocks when activeDeliveryStatus is active even if hasActiveDelivery is false", () => {
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, {
+        hasActiveDelivery: false,
+        activeDeliveryStatus: "scheduled",
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("Delivery off-compound canonical presence", () => {
-  it("A: scheduled Delivery + valid bay is present", () => {
+  it("A: scheduled Delivery + valid bay is present but not available for new Export", () => {
     expect(isTrailerEligibleForCompoundViews(compoundTrailer, null, "scheduled")).toBe(true);
     expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "scheduled")).toBe(true);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "scheduled" }),
+    ).toBe(false);
   });
 
-  it("B: ready Delivery + valid bay is present", () => {
+  it("B: ready Delivery + valid bay is present but not available for new Export", () => {
     expect(isTrailerEligibleForCompoundViews(compoundTrailer, null, "ready")).toBe(true);
     expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "ready")).toBe(true);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "ready" }),
+    ).toBe(false);
   });
 
   it("C: on_delivery + stale valid bay is not present", () => {

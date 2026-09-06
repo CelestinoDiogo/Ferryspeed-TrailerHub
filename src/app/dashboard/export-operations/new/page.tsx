@@ -4,13 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { createTrailerActivity } from "@/lib/trailer-activity";
 import {
   COMPOUND_REFRESH_STORAGE_KEY,
   EXPORT_ACTIVE_STATUS_QUERY_VALUES,
   isTrailerAvailableForNewExportAllocation,
   type ExportAllocationPriority,
-  type ExportAllocationStatus,
 } from "@/lib/export-allocation";
 import {
   DELIVERY_BOOKING_RELEASE_STATUS_QUERY,
@@ -18,6 +16,7 @@ import {
 } from "@/lib/delivery-booking-availability";
 import { DEFAULT_ESCORT_NEEDED } from "@/lib/operations/escort-flags";
 import { EscortYesNoField } from "@/components/operations/escort-flag-controls";
+import { getSessionToken } from "@/lib/voice/session";
 
 type AllocationSource = "existing" | "outsourced";
 
@@ -66,7 +65,6 @@ const INITIAL_FORM: FormState = {
   notes: "",
 };
 
-const normalizeLoadStatus = (value?: string | null) => (value ?? "").trim().toLowerCase();
 const normalizeTrailerNumber = (value?: string | null) => (value ?? "").trim().replace(/\s+/g, " ").toUpperCase();
 
 const formatTrailerOption = (trailer: TrailerOption) => {
@@ -81,6 +79,7 @@ export default function NewExportAllocationPage() {
   const [trailers, setTrailers] = useState<TrailerOption[]>([]);
   const [activeAllocationTrailerIds, setActiveAllocationTrailerIds] = useState<Set<string>>(new Set());
   const [activeDeliveryTrailerIds, setActiveDeliveryTrailerIds] = useState<Set<string>>(new Set());
+  const [activeDeliveryStatusByTrailerId, setActiveDeliveryStatusByTrailerId] = useState<Map<string, string>>(new Map());
   const [formState, setFormState] = useState<FormState>(INITIAL_FORM);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -92,10 +91,11 @@ export default function NewExportAllocationPage() {
         isTrailerAvailableForNewExportAllocation(trailer, {
           hasActiveAllocation: activeAllocationTrailerIds.has(trailer.id),
           hasActiveDelivery: activeDeliveryTrailerIds.has(trailer.id),
+          activeDeliveryStatus: activeDeliveryStatusByTrailerId.get(trailer.id) ?? null,
         }),
       )
       .sort((a, b) => (a.trailer_number ?? "").localeCompare(b.trailer_number ?? ""));
-  }, [trailers, activeAllocationTrailerIds, activeDeliveryTrailerIds]);
+  }, [trailers, activeAllocationTrailerIds, activeDeliveryTrailerIds, activeDeliveryStatusByTrailerId]);
 
   useEffect(() => {
     const loadData = async () => {
@@ -141,9 +141,20 @@ export default function NewExportAllocationPage() {
           }
         });
 
+        const reservedDeliveryIds = getTrailerIdsReservedByActiveDeliveryBookings(activeDeliveries ?? []);
+        const deliveryStatusByTrailer = new Map<string, string>();
+        (activeDeliveries ?? []).forEach((row) => {
+          const trailerId = (row as { trailer_id?: string | null }).trailer_id;
+          const status = (row as { status?: string | null }).status;
+          if (trailerId && status && reservedDeliveryIds.has(trailerId)) {
+            deliveryStatusByTrailer.set(trailerId, status);
+          }
+        });
+
         setTrailers(trailerRows);
         setActiveAllocationTrailerIds(trailerIds);
-        setActiveDeliveryTrailerIds(getTrailerIdsReservedByActiveDeliveryBookings(activeDeliveries ?? []));
+        setActiveDeliveryTrailerIds(reservedDeliveryIds);
+        setActiveDeliveryStatusByTrailerId(deliveryStatusByTrailer);
       } catch (loadErr) {
         setError(loadErr instanceof Error ? loadErr.message : "Unable to load trailers for export allocation.");
       } finally {
@@ -196,10 +207,12 @@ export default function NewExportAllocationPage() {
 
     const hasActiveAllocation = (allocationsData ?? []).length > 0;
     const trailer = trailerData as TrailerOption;
+    const activeDeliveryStatus = deliveryData?.[0]?.status ?? null;
 
     const isAvailable = isTrailerAvailableForNewExportAllocation(trailer, {
       hasActiveAllocation,
       hasActiveDelivery: getTrailerIdsReservedByActiveDeliveryBookings(deliveryData ?? []).has(trailerId),
+      activeDeliveryStatus,
     });
 
     return isAvailable ? trailer : null;
@@ -230,202 +243,43 @@ export default function NewExportAllocationPage() {
     setError(null);
 
     try {
-      let trailer: TrailerOption | null = null;
-
       if (requiresExistingTrailer) {
-        trailer = await validateTrailerAvailability(formState.trailerId);
+        const trailer = await validateTrailerAvailability(formState.trailerId);
         if (!trailer) {
           setError("This trailer is no longer available for allocation.");
           setIsSaving(false);
           return;
         }
-      } else {
-        const normalizedNumber = normalizeTrailerNumber(formState.trailerNumber);
-        const { data: matchingTrailerRows, error: matchingTrailerError } = await supabase
-          .from("trailers")
-          .select("id, trailer_number, load_status, departure_date, compound_position, trailer_source, is_local, operational_status")
-          .is("departure_date", null)
-          .ilike("trailer_number", normalizedNumber);
-
-        if (matchingTrailerError) {
-          throw new Error(matchingTrailerError.message || "Unable to validate outsourced trailer number.");
-        }
-
-        const matches = ((matchingTrailerRows ?? []) as TrailerOption[]).filter(
-          (row) => normalizeTrailerNumber(row.trailer_number) === normalizedNumber,
-        );
-
-        const existingTrailer = matches[0] ?? null;
-
-        if (existingTrailer) {
-          const { data: activeForTrailer, error: activeForTrailerError } = await supabase
-            .from("export_allocations")
-            .select("id")
-            .eq("trailer_id", existingTrailer.id)
-            .in("status", [...EXPORT_ACTIVE_STATUS_QUERY_VALUES])
-            .limit(1);
-
-          if (activeForTrailerError) {
-            throw new Error(activeForTrailerError.message || "Unable to validate active export allocations for outsourced trailer.");
-          }
-
-          if ((activeForTrailer ?? []).length > 0) {
-            setError("This outsourced trailer already has an active export allocation.");
-            setIsSaving(false);
-            return;
-          }
-
-          const { data: activeDeliveryForTrailer, error: activeDeliveryError } = await supabase
-            .from("delivery_bookings")
-            .select("id, trailer_id, status")
-            .eq("trailer_id", existingTrailer.id)
-            .not("status", "in", DELIVERY_BOOKING_RELEASE_STATUS_QUERY)
-            .limit(1);
-
-          if (activeDeliveryError) {
-            throw new Error(activeDeliveryError.message || "Unable to validate delivery bookings for outsourced trailer.");
-          }
-
-          if (getTrailerIdsReservedByActiveDeliveryBookings(activeDeliveryForTrailer ?? []).has(existingTrailer.id)) {
-            setError("This trailer already has an active delivery booking and cannot be allocated for export.");
-            setIsSaving(false);
-            return;
-          }
-
-          const isEmpty = normalizeLoadStatus(existingTrailer.load_status) === "empty" || !normalizeLoadStatus(existingTrailer.load_status);
-          if (!isEmpty) {
-            setError("Outsourced trailer must be Empty before it can be allocated.");
-            setIsSaving(false);
-            return;
-          }
-
-          trailer = {
-            ...existingTrailer,
-            trailer_number: normalizeTrailerNumber(existingTrailer.trailer_number) || normalizedNumber,
-          };
-        } else {
-          const { data: createdTrailer, error: createTrailerError } = await supabase
-            .from("trailers")
-            .insert({
-              trailer_number: normalizedNumber,
-              trailer_source: "outsourced",
-              external_company: formState.externalCompany.trim() || null,
-              load_status: "Empty",
-              customer: formState.customer.trim() || null,
-              is_local: false,
-              operational_status: "In Compound",
-            })
-            .select("id, trailer_number, load_status, departure_date, compound_position, trailer_source, is_local, operational_status")
-            .single();
-
-          if (createTrailerError || !createdTrailer) {
-            throw new Error(createTrailerError?.message || "Unable to create outsourced trailer.");
-          }
-
-          trailer = createdTrailer as TrailerOption;
-        }
       }
 
-      const nowIso = new Date().toISOString();
-      const insertPayload = {
-        trailer_id: trailer.id,
-        trailer_number: normalizeTrailerNumber(trailer.trailer_number),
-        customer: formState.customer.trim(),
-        collection_address: formState.collectionAddress.trim() || null,
-        haulier: formState.haulier.trim() || null,
-        booking_reference: formState.bookingReference.trim() || null,
-        load_type: formState.loadType.trim() || null,
-        collection_date: formState.collectionDate,
-        expected_return_at: formState.expectedReturnAt ? new Date(formState.expectedReturnAt).toISOString() : null,
-        priority: formState.priority,
-        escort_needed: formState.escortNeeded,
-        delivered_with_escort: false,
-        status: "allocated" as ExportAllocationStatus,
-        notes: formState.notes.trim() || null,
-        allocated_at: nowIso,
-        updated_at: nowIso,
-      };
-
-      const { data: allocationData, error: insertError } = await supabase
-        .from("export_allocations")
-        .insert(insertPayload)
-        .select("id")
-        .single();
-
-      if (insertError || !allocationData) {
-        throw new Error(insertError?.message || "Unable to create export allocation.");
-      }
-
-      const { error: waitingCleanupError } = await supabase
-        .from("compound_waiting_list")
-        .update(
-          {
-            status: "cancelled",
-            notes: "Automatically removed after export allocation creation.",
-            updated_at: nowIso,
-          } as never,
-        )
-        .eq("trailer_id", trailer.id)
-        .eq("status", "waiting");
-
-      if (waitingCleanupError) {
-        throw new Error(waitingCleanupError.message || "Export allocation created, but waiting queue could not be synchronized.");
-      }
-
-      const { error: eventError } = await supabase.from("trailer_events").insert({
-        trailer_id: trailer.id,
-        trailer_number: normalizeTrailerNumber(trailer.trailer_number),
-        event_type: "export_allocation_created",
-        event_description: `Trailer allocated to ${formState.customer.trim()}.`,
-        old_value: null,
-        new_value: {
-          export_allocation_id: allocationData.id,
-          customer: insertPayload.customer,
-          collection_address: insertPayload.collection_address,
-          haulier: insertPayload.haulier,
-          booking_reference: insertPayload.booking_reference,
-          load_type: insertPayload.load_type,
-          collection_date: insertPayload.collection_date,
-          expected_return_at: insertPayload.expected_return_at,
-          priority: insertPayload.priority,
-          status: "allocated",
-          source: formState.source,
-          trailer_source: formState.source === "outsourced" ? "outsourced" : trailer.trailer_source ?? null,
-          external_company: formState.source === "outsourced" ? formState.externalCompany.trim() || null : null,
+      const token = await getSessionToken();
+      const response = await fetch("/api/export-allocations/create", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
         },
+        body: JSON.stringify({
+          source: formState.source,
+          trailerId: requiresExistingTrailer ? formState.trailerId : null,
+          trailerNumber: requiresExistingTrailer ? null : normalizedManualTrailerNumber,
+          externalCompany: formState.source === "outsourced" ? formState.externalCompany.trim() || null : null,
+          customer: formState.customer.trim(),
+          collectionAddress: formState.collectionAddress.trim() || null,
+          haulier: formState.haulier.trim() || null,
+          bookingReference: formState.bookingReference.trim() || null,
+          loadType: formState.loadType.trim() || null,
+          collectionDate: formState.collectionDate,
+          expectedReturnAt: formState.expectedReturnAt ? new Date(formState.expectedReturnAt).toISOString() : null,
+          priority: formState.priority,
+          escortNeeded: formState.escortNeeded,
+          notes: formState.notes.trim() || null,
+        }),
       });
 
-      if (eventError) {
-        console.error("Failed to create export_allocation_created event:", eventError);
-      }
-
-      try {
-        await createTrailerActivity({
-          trailerId: trailer.id,
-          trailerNumber: normalizeTrailerNumber(trailer.trailer_number),
-          eventType: "export_allocated",
-          eventTitle: "Export allocation created",
-          eventDescription: `Trailer allocated to ${formState.customer.trim()}.`,
-          sourceModule: "export",
-          sourceRecordId: allocationData.id,
-          newStatus: "allocated",
-          metadata: {
-            export_allocation_id: allocationData.id,
-            customer: insertPayload.customer,
-            collection_address: insertPayload.collection_address,
-            haulier: insertPayload.haulier,
-            booking_reference: insertPayload.booking_reference,
-            load_type: insertPayload.load_type,
-            collection_date: insertPayload.collection_date,
-            expected_return_at: insertPayload.expected_return_at,
-            priority: insertPayload.priority,
-            source: formState.source,
-            trailer_source: formState.source === "outsourced" ? "outsourced" : trailer.trailer_source ?? null,
-            external_company: formState.source === "outsourced" ? formState.externalCompany.trim() || null : null,
-          },
-        });
-      } catch (activityError) {
-        console.error("Unable to log trailer activity for export allocation creation:", activityError);
+      const payload = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(payload.error || "Trailer is no longer available for Export allocation.");
       }
 
       if (typeof window !== "undefined") {

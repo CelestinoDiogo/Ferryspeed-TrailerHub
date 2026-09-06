@@ -1002,6 +1002,82 @@ export type Database = {
         Args: { p_trailer_id: string };
         Returns: boolean;
       };
+      is_trailer_available_for_new_export_allocation: {
+        Args: { p_trailer_id: string };
+        Returns: boolean;
+      };
+      assert_trailer_available_for_new_export_allocation: {
+        Args: { p_trailer_id: string };
+        Returns: undefined;
+      };
+      create_export_allocation: {
+        Args: {
+          p_trailer_id: string;
+          p_customer: string;
+          p_collection_date: string;
+          p_collection_address?: string | null;
+          p_haulier?: string | null;
+          p_booking_reference?: string | null;
+          p_load_type?: string | null;
+          p_expected_return_at?: string | null;
+          p_priority?: string | null;
+          p_escort_needed?: boolean | null;
+          p_notes?: string | null;
+          p_performed_by?: string | null;
+        };
+        Returns: {
+          allocation_id: string;
+          trailer_id: string;
+          trailer_number: string | null;
+          allocation_status: string;
+        }[];
+      };
+      create_delivery_booking: {
+        Args: {
+          p_trailer_id: string;
+          p_delivery_date: string;
+          p_driver_id?: string | null;
+          p_delivery_time?: string | null;
+          p_customer?: string | null;
+          p_consignee?: string | null;
+          p_delivery_location?: string | null;
+          p_booking_reference?: string | null;
+          p_escort_required?: boolean | null;
+          p_status?: string | null;
+          p_notes?: string | null;
+        };
+        Returns: {
+          booking_id: string;
+        }[];
+      };
+      reactivate_delivery_booking: {
+        Args: {
+          p_booking_id: string;
+          p_target_status: string;
+        };
+        Returns: {
+          booking_id: string;
+          booking_status: string;
+        }[];
+      };
+      assign_export_allocation_trailer: {
+        Args: {
+          p_allocation_id: string;
+          p_trailer_id: string;
+          p_performed_by?: string | null;
+        };
+        Returns: {
+          allocation_id: string;
+          trailer_id: string;
+          trailer_number: string | null;
+          previous_trailer_id: string | null;
+          previous_trailer_number: string | null;
+        }[];
+      };
+      is_reserving_delivery_booking_status: {
+        Args: { p_status: string };
+        Returns: boolean;
+      };
       create_trailer_request_lines: {
         Args: {
           p_customer: string;

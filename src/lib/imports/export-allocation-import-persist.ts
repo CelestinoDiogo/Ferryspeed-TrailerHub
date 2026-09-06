@@ -12,6 +12,7 @@ import {
   DELIVERY_BOOKING_RELEASE_STATUS_QUERY,
   getTrailerIdsReservedByActiveDeliveryBookings,
 } from "@/lib/delivery-booking-availability";
+import { createExportAllocationViaRpc } from "@/lib/operations/create-export-allocation";
 import { createTrailerActivity } from "@/lib/trailer-activity";
 import { getActiveExportStatusByTrailerId, withTrailerJobCommitments } from "@/lib/trailer-job-eligibility";
 
@@ -39,15 +40,76 @@ export type ExportAllocationImportPersistResult = {
   duplicates: Array<{ reason: string }>;
 };
 
-const insertExportAllocation = async (input: {
+const logExportAllocationActivity = async (input: {
+  supabase: RouteSupabase;
+  operatorName: string;
+  nowIso: string;
+  allocationId: string;
+  row: PersistAllocationInput;
+}) => {
+  const unassigned = !input.row.trailerId;
+  try {
+    await createTrailerActivity({
+      supabaseClient: input.supabase,
+      trailerId: input.row.trailerId,
+      trailerNumber: input.row.trailerNumber ?? UNASSIGNED_EXPORT_TRAILER_LABEL,
+      eventType: "export_allocated",
+      eventTitle: unassigned ? "Unassigned export allocation created" : "Export allocation created",
+      eventDescription: unassigned
+        ? `Unassigned export allocation created for ${input.row.customer} from Excel import.`
+        : `Trailer allocated to ${input.row.customer} from Excel import.`,
+      sourceModule: "export",
+      sourceRecordId: input.allocationId,
+      newStatus: "allocated",
+      performedBy: input.operatorName,
+      createdAt: input.nowIso,
+    });
+  } catch {
+    // History insert is best-effort; the allocation itself is already persisted.
+  }
+};
+
+const persistAssignedExportAllocation = async (input: {
+  supabase: RouteSupabase;
+  operatorName: string;
+  nowIso: string;
+  row: PersistAllocationInput & { trailerId: string };
+}): Promise<{ id: string }> => {
+  const created = await createExportAllocationViaRpc(input.supabase, {
+    trailerId: input.row.trailerId,
+    customer: input.row.customer,
+    collectionDate: input.row.collectionDate,
+    collectionAddress: input.row.collectionAddress,
+    haulier: input.row.haulier,
+    bookingReference: input.row.bookingReference,
+    loadType: input.row.loadType,
+    expectedReturnAt: input.row.expectedReturnAt,
+    priority: input.row.priority,
+    escortNeeded: false,
+    notes: input.row.notes,
+    performedBy: input.operatorName,
+  });
+
+  await logExportAllocationActivity({
+    supabase: input.supabase,
+    operatorName: input.operatorName,
+    nowIso: input.nowIso,
+    allocationId: created.allocationId,
+    row: input.row,
+  });
+
+  return { id: created.allocationId };
+};
+
+const insertUnassignedExportAllocation = async (input: {
   supabase: RouteSupabase;
   operatorName: string;
   nowIso: string;
   row: PersistAllocationInput;
 }): Promise<{ id: string }> => {
   const insertPayload = {
-    trailer_id: input.row.trailerId,
-    trailer_number: input.row.trailerNumber,
+    trailer_id: null,
+    trailer_number: null,
     customer: input.row.customer,
     collection_address: input.row.collectionAddress,
     haulier: input.row.haulier,
@@ -73,30 +135,15 @@ const insertExportAllocation = async (input: {
   if (insertError || !allocationData) {
     throw new Error(
       insertError?.message
-      || `Unable to create export allocation for ${input.row.trailerNumber ?? UNASSIGNED_EXPORT_TRAILER_LABEL}.`,
+      || `Unable to create export allocation for ${UNASSIGNED_EXPORT_TRAILER_LABEL}.`,
     );
   }
 
-  if (input.row.trailerId) {
-    await input.supabase
-      .from("compound_waiting_list")
-      .update({
-        status: "cancelled",
-        notes: "Automatically removed after export allocation creation.",
-        updated_at: input.nowIso,
-      } as never)
-      .eq("trailer_id", input.row.trailerId)
-      .eq("status", "waiting");
-  }
-
-  const unassigned = !input.row.trailerId;
   await input.supabase.from("trailer_events").insert({
-    trailer_id: input.row.trailerId,
-    trailer_number: input.row.trailerNumber ?? UNASSIGNED_EXPORT_TRAILER_LABEL,
+    trailer_id: null,
+    trailer_number: UNASSIGNED_EXPORT_TRAILER_LABEL,
     event_type: "export_allocation_created",
-    event_description: unassigned
-      ? `Unassigned export allocation created for ${input.row.customer} from Excel import.`
-      : `Trailer allocated to ${input.row.customer} from Excel import.`,
+    event_description: `Unassigned export allocation created for ${input.row.customer} from Excel import.`,
     old_value: null,
     new_value: {
       export_allocation_id: allocationData.id,
@@ -104,29 +151,17 @@ const insertExportAllocation = async (input: {
       collection_date: insertPayload.collection_date,
       source: "excel_import",
       status: "allocated",
-      unassigned,
+      unassigned: true,
     },
   });
 
-  try {
-    await createTrailerActivity({
-      supabaseClient: input.supabase,
-      trailerId: input.row.trailerId,
-      trailerNumber: input.row.trailerNumber ?? UNASSIGNED_EXPORT_TRAILER_LABEL,
-      eventType: "export_allocated",
-      eventTitle: unassigned ? "Unassigned export allocation created" : "Export allocation created",
-      eventDescription: unassigned
-        ? `Unassigned export allocation created for ${input.row.customer} from Excel import.`
-        : `Trailer allocated to ${input.row.customer} from Excel import.`,
-      sourceModule: "export",
-      sourceRecordId: allocationData.id,
-      newStatus: "allocated",
-      performedBy: input.operatorName,
-      createdAt: input.nowIso,
-    });
-  } catch {
-    // History insert is best-effort; the allocation itself is already persisted.
-  }
+  await logExportAllocationActivity({
+    supabase: input.supabase,
+    operatorName: input.operatorName,
+    nowIso: input.nowIso,
+    allocationId: allocationData.id,
+    row: input.row,
+  });
 
   return { id: allocationData.id };
 };
@@ -172,10 +207,12 @@ export async function persistExportAllocationImport(input: {
   const created: ExportAllocationImportPersistResult["created"] = [];
   const nowIso = new Date().toISOString();
 
+  // Assigned rows go through the same SQL CREATE guard, sequentially.
+  // First failure throws (current persist behavior). Not a single all-or-nothing batch.
   for (const row of preview.accepted) {
     const expectedReturnAt = toExportPersistTimestamp(row.expected_return_at);
 
-    const inserted = await insertExportAllocation({
+    const inserted = await persistAssignedExportAllocation({
       supabase: input.supabase,
       operatorName: input.operatorName,
       nowIso,
@@ -205,7 +242,7 @@ export async function persistExportAllocationImport(input: {
   for (const row of preview.unassigned) {
     const expectedReturnAt = toExportPersistTimestamp(row.expected_return_at);
 
-    const inserted = await insertExportAllocation({
+    const inserted = await insertUnassignedExportAllocation({
       supabase: input.supabase,
       operatorName: input.operatorName,
       nowIso,

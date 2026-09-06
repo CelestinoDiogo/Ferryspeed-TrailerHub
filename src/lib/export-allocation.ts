@@ -1,3 +1,5 @@
+import { isActiveDeliveryBookingStatus } from "@/lib/delivery-booking-status";
+
 export type ExportAllocationStatus =
   | "allocated"
   | "delivered_empty"
@@ -491,7 +493,13 @@ export function isTrailerAvailableForNewExportAllocation(
 ): boolean {
   // Canonical new-Export availability. Trailer Request must reuse this helper
   // rather than inventing a parallel definition.
+  // Active Delivery is booked unless status is collected/cancelled
+  // (see isActiveDeliveryBookingStatus). Do not duplicate that list here.
   if (commitment.hasActiveDelivery === true) {
+    return false;
+  }
+
+  if (isActiveDeliveryBookingStatus(commitment.activeDeliveryStatus)) {
     return false;
   }
 
