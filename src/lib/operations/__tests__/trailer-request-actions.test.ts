@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 import type { Database } from "@/lib/database.types";
@@ -96,6 +97,13 @@ describe("Trailer Request RPC wrappers", () => {
       p_performed_by: "Operator",
     });
     expect(from).not.toHaveBeenCalled();
+  });
+
+  it("does not write compound_position from the allocate wrapper", async () => {
+    const actionsSource = readFileSync(new URL("../trailer-request-actions.ts", import.meta.url), "utf8");
+    expect(actionsSource).toContain("allocate_trailer_request_line");
+    expect(actionsSource).not.toContain("compound_position");
+    expect(actionsSource).not.toContain("from(\"trailers\")");
   });
 
   it("leaves request outstanding when allocation RPC fails and does not insert an orphan Export", async () => {

@@ -61,9 +61,12 @@ describe("Trailer Request desktop board", () => {
     expect(pageSource).toContain("onDrop");
     expect(pageSource).toContain("Drop an available trailer here");
     expect(pageSource).toContain("/api/trailer-requests/allocate");
-    expect(pageSource).toContain("isTrailerAvailableForNewExportAllocation");
-    expect(pageSource).toContain("isTrailerPresentInCompoundInventory");
+    expect(pageSource).toContain("isTrailerShownOnTrailerRequestAvailableBoard");
+    expect(pageSource).toContain("buildActiveFormalWaitingTrailerIds");
+    expect(pageSource).toContain("compound_waiting_list");
+    expect(pageSource).toContain("formatTrailerRequestBoardPosition");
     expect(pageSource).toContain("buildActiveDeliveryStatusByTrailerId");
+    expect(pageSource).not.toContain("No bay");
     expect(pageSource).not.toContain("@dnd-kit");
     expect(pageSource).not.toContain("from(\"export_allocations\").insert");
   });

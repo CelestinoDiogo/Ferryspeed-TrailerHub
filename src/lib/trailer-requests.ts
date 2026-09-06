@@ -1,6 +1,10 @@
 import {
+  isCanonicalStockCheckExpectedTrailer,
+  normalizeStockCheckOperationalStatus,
+} from "@/lib/compound-stock-check-expected";
+import {
+  hasCanonicalCompoundBay,
   isTrailerAvailableForNewExportAllocation,
-  isTrailerPresentInCompoundInventory,
   type ExportAllocationPriority,
   type ExportAvailabilityCommitment,
   type TrailerAvailabilityInput,
@@ -215,14 +219,45 @@ export function explodeTrailerRequestQuantity(quantity: number): number {
   return quantity;
 }
 
+export type TrailerRequestBoardTrailer = TrailerAvailabilityInput & {
+  id: string;
+  trailer_number?: string | null;
+  arrival_date?: string | null;
+};
+
+export type TrailerRequestBoardOptions = {
+  hasActiveFormalWaiting?: boolean;
+};
+
 export function isTrailerShownOnTrailerRequestAvailableBoard(
-  trailer: TrailerAvailabilityInput,
+  trailer: TrailerRequestBoardTrailer,
   commitment: ExportAvailabilityCommitment = {},
+  options: TrailerRequestBoardOptions = {},
 ): boolean {
-  return (
-    isTrailerPresentInCompoundInventory(trailer, commitment.activeExportStatus, commitment.activeDeliveryStatus)
-    && isTrailerAvailableForNewExportAllocation(trailer, commitment)
+  if (!isTrailerAvailableForNewExportAllocation(trailer, commitment)) {
+    return false;
+  }
+
+  return isCanonicalStockCheckExpectedTrailer(
+    trailer,
+    commitment.activeExportStatus ?? null,
+    commitment.activeDeliveryStatus ?? null,
+    { hasActiveFormalWaiting: options.hasActiveFormalWaiting === true },
   );
+}
+
+export function formatTrailerRequestBoardPosition(
+  trailer: Pick<TrailerRequestBoardTrailer, "compound_position" | "operational_status">,
+): string {
+  if (hasCanonicalCompoundBay(trailer.compound_position)) {
+    return (trailer.compound_position ?? "").trim().toUpperCase();
+  }
+
+  if (normalizeStockCheckOperationalStatus(trailer.operational_status) === "waiting for compound") {
+    return "Waiting for Compound";
+  }
+
+  return "Awaiting Position";
 }
 
 export function requestedTrailerTypeDiffers(

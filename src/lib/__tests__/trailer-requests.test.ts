@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  isCanonicalStockCheckExpectedTrailer,
+  isTrailerAwaitingPositionForStockCheck,
+} from "@/lib/compound-stock-check-expected";
+import {
   isTrailerAvailableForNewExportAllocation,
   isTrailerPresentInCompoundInventory,
 } from "@/lib/export-allocation";
@@ -7,6 +11,7 @@ import {
   canCancelTrailerRequest,
   canUnassignTrailerRequest,
   explodeTrailerRequestQuantity,
+  formatTrailerRequestBoardPosition,
   getTrailerRequestWeekKpis,
   getWeekCommencing,
   groupTrailerRequestLines,
@@ -28,6 +33,24 @@ const compoundTrailer = {
   load_status: "Empty",
   operational_status: "In Compound",
   trailer_type: "Dry",
+};
+
+const awaitingTrailer = {
+  id: "fs-await",
+  trailer_number: "FS2001",
+  compound_position: null,
+  departure_date: null,
+  is_local: false,
+  load_status: "Empty",
+  operational_status: "Awaiting Position",
+  trailer_type: "Dry",
+};
+
+const waitingForCompoundTrailer = {
+  ...awaitingTrailer,
+  id: "fs-wait",
+  trailer_number: "FS2002",
+  operational_status: "Waiting for Compound",
 };
 
 const validCreate = (): TrailerRequestCreateInput => ({
@@ -149,6 +172,80 @@ describe("Trailer Request available trailers", () => {
         activeExportStatus: "completed",
       }),
     ).toBe(true);
+  });
+
+  it("keeps scheduled/ready Compound-present trailers off the request board and off new Export", () => {
+    expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "scheduled")).toBe(true);
+    expect(isTrailerPresentInCompoundInventory(compoundTrailer, null, "ready")).toBe(true);
+    expect(
+      isTrailerAvailableForNewExportAllocation(compoundTrailer, { activeDeliveryStatus: "scheduled" }),
+    ).toBe(false);
+    expect(
+      isTrailerShownOnTrailerRequestAvailableBoard(compoundTrailer, { activeDeliveryStatus: "scheduled" }),
+    ).toBe(false);
+    expect(
+      isTrailerShownOnTrailerRequestAvailableBoard(compoundTrailer, { activeDeliveryStatus: "ready" }),
+    ).toBe(false);
+  });
+
+  it("includes Awaiting Position, Waiting for Compound, and active formal waiting no-bay trailers", () => {
+    expect(isTrailerShownOnTrailerRequestAvailableBoard(awaitingTrailer, {})).toBe(true);
+    expect(isTrailerShownOnTrailerRequestAvailableBoard(waitingForCompoundTrailer, {})).toBe(true);
+    expect(
+      isTrailerShownOnTrailerRequestAvailableBoard(
+        { ...awaitingTrailer, id: "fs-formal", operational_status: "In Compound" },
+        {},
+        { hasActiveFormalWaiting: true },
+      ),
+    ).toBe(true);
+    expect(isTrailerAwaitingPositionForStockCheck(awaitingTrailer, null, null)).toBe(true);
+    expect(isCanonicalStockCheckExpectedTrailer(awaitingTrailer, null, null)).toBe(true);
+  });
+
+  it("does not treat a null bay or arrival_date-only row as present without a current awaiting signal", () => {
+    expect(isTrailerShownOnTrailerRequestAvailableBoard({ ...compoundTrailer, compound_position: null }, {})).toBe(false);
+    expect(
+      isTrailerShownOnTrailerRequestAvailableBoard(
+        {
+          ...compoundTrailer,
+          compound_position: null,
+          operational_status: "In Compound",
+          arrival_date: "2026-08-01T08:00:00.000Z",
+        },
+        {},
+      ),
+    ).toBe(false);
+    expect(
+      isCanonicalStockCheckExpectedTrailer(
+        {
+          ...compoundTrailer,
+          compound_position: null,
+          operational_status: "In Compound",
+          arrival_date: "2026-08-01T08:00:00.000Z",
+        },
+        null,
+        null,
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps Awaiting Position trailers behind normal availability guards", () => {
+    expect(isTrailerShownOnTrailerRequestAvailableBoard({ ...awaitingTrailer, departure_date: "2026-08-20" }, {})).toBe(false);
+    expect(isTrailerShownOnTrailerRequestAvailableBoard({ ...awaitingTrailer, is_local: true }, {})).toBe(false);
+    expect(isTrailerShownOnTrailerRequestAvailableBoard({ ...awaitingTrailer, load_status: "Loaded" }, {})).toBe(false);
+    expect(isTrailerShownOnTrailerRequestAvailableBoard(awaitingTrailer, { hasActiveDelivery: true, activeDeliveryStatus: "scheduled" })).toBe(false);
+    expect(isTrailerShownOnTrailerRequestAvailableBoard(awaitingTrailer, { hasActiveAllocation: true, activeExportStatus: "allocated" })).toBe(false);
+    expect(isTrailerShownOnTrailerRequestAvailableBoard(awaitingTrailer, { activeExportStatus: "delivered_empty" })).toBe(false);
+    expect(isTrailerShownOnTrailerRequestAvailableBoard(awaitingTrailer, { activeExportStatus: "waiting_loading" })).toBe(false);
+    expect(isTrailerAvailableForNewExportAllocation(awaitingTrailer, {})).toBe(true);
+    expect(isTrailerAvailableForNewExportAllocation(awaitingTrailer, { hasActiveAllocation: true, activeExportStatus: "allocated" })).toBe(false);
+  });
+
+  it("labels no-bay board rows Awaiting Position or Waiting for Compound instead of a blank bay", () => {
+    expect(formatTrailerRequestBoardPosition(compoundTrailer)).toBe("P01");
+    expect(formatTrailerRequestBoardPosition(awaitingTrailer)).toBe("Awaiting Position");
+    expect(formatTrailerRequestBoardPosition(waitingForCompoundTrailer)).toBe("Waiting for Compound");
+    expect(formatTrailerRequestBoardPosition({ compound_position: null, operational_status: "In Compound" })).toBe("Awaiting Position");
   });
 });
 

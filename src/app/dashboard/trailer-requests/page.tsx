@@ -8,10 +8,9 @@ import {
   buildActiveDeliveryStatusByTrailerId,
   getExportAllocationPriorityClasses,
   getExportAllocationPriorityLabel,
-  isTrailerAvailableForNewExportAllocation,
-  isTrailerPresentInCompoundInventory,
   type ExportAllocationPriority,
 } from "@/lib/export-allocation";
+import { buildActiveFormalWaitingTrailerIds } from "@/lib/compound-stock-check-expected";
 import {
   DELIVERY_BOOKING_RELEASE_STATUS_QUERY,
   getTrailerIdsReservedByActiveDeliveryBookings,
@@ -20,10 +19,12 @@ import { supabase } from "@/lib/supabase";
 import {
   canCancelTrailerRequest,
   canUnassignTrailerRequest,
+  formatTrailerRequestBoardPosition,
   formatWeekCommencingLabel,
   getTrailerRequestWeekKpis,
   getWeekCommencing,
   groupTrailerRequestLines,
+  isTrailerShownOnTrailerRequestAvailableBoard,
   requestedTrailerTypeDiffers,
   shiftWeekCommencing,
   TRAILER_REQUEST_MAX_QUANTITY,
@@ -141,7 +142,7 @@ export default function TrailerRequestsPage() {
     setError(null);
 
     try {
-      const [{ data: lineRows, error: lineError }, { data: trailerRows, error: trailerError }, { data: allocationRows, error: allocationError }, { data: deliveryRows, error: deliveryError }] = await Promise.all([
+      const [{ data: lineRows, error: lineError }, { data: trailerRows, error: trailerError }, { data: allocationRows, error: allocationError }, { data: deliveryRows, error: deliveryError }, { data: waitingRows, error: waitingError }] = await Promise.all([
         supabase
           .from("trailer_request_lines")
           .select("id, customer, week_commencing, collection_date, collection_address, load_type, requested_trailer_type, priority, booking_reference, expected_return_at, notes, status, export_allocation_id, created_by, created_at, updated_at")
@@ -160,12 +161,17 @@ export default function TrailerRequestsPage() {
           .from("delivery_bookings")
           .select("id, trailer_id, status")
           .not("status", "in", DELIVERY_BOOKING_RELEASE_STATUS_QUERY),
+        supabase
+          .from("compound_waiting_list")
+          .select("trailer_id, trailer_number, status")
+          .eq("status", "waiting"),
       ]);
 
       if (lineError) throw new Error(lineError.message);
       if (trailerError) throw new Error(trailerError.message);
       if (allocationError) throw new Error(allocationError.message);
       if (deliveryError) throw new Error(deliveryError.message);
+      if (waitingError) throw new Error(waitingError.message);
 
       const nextLines = ((lineRows ?? []) as Record<string, unknown>[])
         .map(normalizeRequestLine)
@@ -194,9 +200,10 @@ export default function TrailerRequestsPage() {
       }
 
       const trailers = (trailerRows ?? []) as AvailableTrailer[];
+      const waitingTrailerIds = buildActiveFormalWaitingTrailerIds(trailers, waitingRows ?? []);
       const bays: Record<string, string | null> = {};
       for (const trailer of trailers) {
-        bays[trailer.id] = trailer.compound_position ?? null;
+        bays[trailer.id] = formatTrailerRequestBoardPosition(trailer);
       }
 
       const available = trailers.filter((trailer) => {
@@ -207,10 +214,9 @@ export default function TrailerRequestsPage() {
           activeExportStatus: activeStatus,
           activeDeliveryStatus: deliveryStatusByTrailer.get(trailer.id) ?? null,
         };
-        return (
-          isTrailerPresentInCompoundInventory(trailer, activeStatus, commitment.activeDeliveryStatus)
-          && isTrailerAvailableForNewExportAllocation(trailer, commitment)
-        );
+        return isTrailerShownOnTrailerRequestAvailableBoard(trailer, commitment, {
+          hasActiveFormalWaiting: waitingTrailerIds.has(trailer.id),
+        });
       }).sort((left, right) => (left.trailer_number ?? "").localeCompare(right.trailer_number ?? ""));
 
       setLines(nextLines);
@@ -576,7 +582,7 @@ export default function TrailerRequestsPage() {
 
           <aside className="rounded-3xl border border-white/10 bg-slate-900/70 p-4">
             <h2 className="text-sm font-semibold uppercase tracking-[0.2em] text-slate-400">Available Trailers</h2>
-            <p className="mt-1 text-xs text-slate-500">Empty Compound trailers that can take a new Export allocation.</p>
+            <p className="mt-1 text-xs text-slate-500">Empty Compound and Awaiting Position trailers that can take a new Export allocation.</p>
             {isLoading ? (
               <p className="mt-4 text-sm text-slate-400">Loading trailers…</p>
             ) : availableTrailers.length === 0 ? (
@@ -598,7 +604,7 @@ export default function TrailerRequestsPage() {
                   >
                     <p className="text-sm font-semibold text-white">{trailer.trailer_number ?? "Unknown trailer"}</p>
                     <p className="text-xs text-slate-400">
-                      {trailer.compound_position ?? "No bay"}
+                      {formatTrailerRequestBoardPosition(trailer)}
                       {trailer.trailer_type ? ` · ${trailer.trailer_type}` : ""}
                       {trailer.load_status ? ` · ${trailer.load_status}` : ""}
                     </p>
