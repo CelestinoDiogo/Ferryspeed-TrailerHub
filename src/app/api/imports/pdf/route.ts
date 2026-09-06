@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { previewDepartureImport, type DepartureImportCandidate } from "@/lib/imports/departure-import";
+import { fetchImportTrailerCandidates } from "@/lib/imports/fetch-import-trailers";
 import { extractPdfText } from "@/lib/imports/pdf-text";
 import { PdfImportValidationError, validatePdfUpload } from "@/lib/imports/pdf-security";
 import { previewVesselTrailerImport } from "@/lib/imports/vessel-trailer-list-import";
@@ -68,13 +69,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const { data, error } = await supabase
-      .from("trailers")
-      .select("id, trailer_number, customer, consignee, compound_position, arrival_date, departure_date, departure_time, operational_status, is_local, load_status");
-
-    if (error) {
-      throw new Error(error.message || "Unable to match extracted trailers.");
-    }
+    const data = await fetchImportTrailerCandidates(supabase);
 
     const [{ data: activeDeliveries, error: deliveryError }, { data: activeExports, error: exportError }] = await Promise.all([
       supabase

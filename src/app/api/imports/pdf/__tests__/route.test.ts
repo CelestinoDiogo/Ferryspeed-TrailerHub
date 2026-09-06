@@ -20,4 +20,10 @@ describe("PDF import API contract", () => {
     expect(source).toContain('purpose === "vessel_list" ? "vessel_operations" : "departures"');
     expect(source).toContain('"edit"');
   });
+
+  it("pages all trailer candidates instead of relying on the first PostgREST page", () => {
+    expect(source).toContain("fetchImportTrailerCandidates");
+    expect(source).not.toMatch(/\.from\("trailers"\)\s*\n\s*\.select\(/);
+    expect(source).not.toContain('.is("departure_date", null)');
+  });
 });

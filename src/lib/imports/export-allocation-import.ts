@@ -14,6 +14,10 @@ import {
   parseImportDate,
   parseImportDateTime,
 } from "@/lib/imports/import-normalize";
+import {
+  isCurrentOperationalTrailer,
+  resolveCurrentOperationalTrailerMatch,
+} from "@/lib/imports/current-trailer-match";
 import { SpreadsheetImportValidationError } from "@/lib/imports/spreadsheet-security";
 import {
   isTrailerEligibleForNewExportJob,
@@ -177,26 +181,11 @@ export function parseExportDateTime(value?: string | null): string | null {
 }
 
 export function isCurrentExportFleetTrailer(trailer: ExportAllocationImportCandidate) {
-  const status = (trailer.operational_status ?? "").trim().toLowerCase();
-  if (status === "departed" || status === "cancelled") {
-    return false;
-  }
-
-  return !(trailer.departure_date ?? "").trim();
+  return isCurrentOperationalTrailer(trailer);
 }
 
 export function resolveExportFleetMatch(matches: ExportAllocationImportCandidate[]) {
-  const current = matches.filter(isCurrentExportFleetTrailer);
-
-  if (current.length === 1) {
-    return { status: "match" as const, trailer: current[0] };
-  }
-
-  if (current.length > 1) {
-    return { status: "conflict" as const };
-  }
-
-  return { status: "none" as const };
+  return resolveCurrentOperationalTrailerMatch(matches);
 }
 
 const displayImportCell = (value: string, field?: ExportAllocationImportField) => {

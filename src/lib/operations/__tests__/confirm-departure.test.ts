@@ -218,6 +218,46 @@ describe("confirmTrailerDeparture", () => {
     expect(completeExportFromDepartureMock).toHaveBeenCalled();
   });
 
+  it("confirms the current row without rewriting a historical sibling", async () => {
+    const historical = {
+      id: "trailer-historical",
+      trailer_number: "FS1001",
+      departure_date: "2026-07-01T10:00:00.000Z",
+      departure_time: "11:00:00",
+      compound_position: null,
+      operational_status: "Departed",
+      is_local: false,
+    };
+    const current = {
+      id: "trailer-1",
+      trailer_number: "FS1001",
+      departure_date: null,
+      departure_time: null,
+      compound_position: "P10",
+      operational_status: "Ready",
+      is_local: false,
+    };
+    const historicalSnapshot = { ...historical };
+    const tables = {
+      trailers: [historical, current],
+      delivery_bookings: [],
+      export_allocations: [],
+      trailer_events: [],
+    };
+    const supabase = createSupabaseMock(tables);
+
+    const result = await confirmTrailerDeparture(supabase as never, {
+      trailerId: "trailer-1",
+      operatorName: "Supervisor One",
+      now: new Date("2026-08-20T12:00:00.000Z"),
+    });
+
+    expect(result.alreadyDeparted).toBe(false);
+    expect(result.trailerId).toBe("trailer-1");
+    expect(tables.trailers.find((row) => row.id === "trailer-historical")).toEqual(historicalSnapshot);
+    expect(tables.trailers.find((row) => row.id === "trailer-1")?.operational_status).toBe("Departed");
+  });
+
   it("confirms an eligible trailer and writes departure history", async () => {
     const supabase = createSupabaseMock({
       trailers: [

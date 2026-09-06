@@ -1,10 +1,14 @@
-import { extractTrailerNumberCandidates, splitImportLines } from "@/lib/imports/trailer-tokens";
+import {
+  isDepartedHistoricalTrailer,
+  resolveCurrentOperationalTrailerMatch,
+} from "@/lib/imports/current-trailer-match";
+import { normalizeImportTrailerNumber } from "@/lib/imports/import-normalize";
 import {
   parseFerryspeedPresentationList,
   type PresentationListRow,
 } from "@/lib/imports/spreadsheet";
+import { extractTrailerNumberCandidates, splitImportLines } from "@/lib/imports/trailer-tokens";
 import { isTrailerEligibleForCompoundDeparture } from "@/lib/trailer-job-eligibility";
-import { normalizeTrailerNumber } from "@/lib/vessel-operations";
 
 export type DepartureImportCandidate = {
   id: string;
@@ -126,7 +130,7 @@ export function parseDepartureImportText(rawText: string): DepartureImportParsed
     if (trailerIndex >= 0) {
       for (const line of lines.slice(1)) {
         const cells = line.split(delimiter).map((cell) => cell.trim());
-        const trailerNumber = normalizeTrailerNumber(cells[trailerIndex]);
+        const trailerNumber = normalizeImportTrailerNumber(cells[trailerIndex]);
         if (!trailerNumber) {
           continue;
         }
@@ -187,6 +191,26 @@ export function presentationRowToDepartureImportRow(row: PresentationListRow): D
   };
 }
 
+export function resolveDepartureTrailerMatch(matches: DepartureImportCandidate[]) {
+  const resolved = resolveCurrentOperationalTrailerMatch(matches);
+  if (resolved.status === "match" || resolved.status === "conflict") {
+    return resolved;
+  }
+
+  if (matches.some(isDepartedHistoricalTrailer)) {
+    return { status: "already_departed" as const };
+  }
+
+  return { status: "not_found" as const };
+}
+
+export function resolveDepartureImportConfirmTrailers(
+  preview: DepartureImportPreview,
+  currentTrailers: DepartureImportCandidate[],
+): DepartureImportCandidate[] {
+  return preview.accepted.map((row) => currentTrailers.find((item) => item.id === row.trailer.id) ?? row.trailer);
+}
+
 export function previewDepartureImportRows(
   parsedRows: DepartureImportParsedRow[],
   trailers: DepartureImportCandidate[],
@@ -194,7 +218,7 @@ export function previewDepartureImportRows(
 ): DepartureImportPreview {
   const byNumber = new Map<string, DepartureImportCandidate[]>();
   for (const trailer of trailers) {
-    const number = normalizeTrailerNumber(trailer.trailer_number);
+    const number = normalizeImportTrailerNumber(trailer.trailer_number);
     if (!number) {
       continue;
     }
@@ -216,94 +240,106 @@ export function previewDepartureImportRows(
   const seen = new Set<string>();
 
   for (const row of parsedRows) {
+    const trailerNumber = normalizeImportTrailerNumber(row.trailer_number) || row.trailer_number;
+
     if (row.list_section === "cancelled") {
       cancelled.push({
-        trailerNumber: row.trailer_number,
+        trailerNumber,
         sourceLine: row.sourceLine,
-        reason: `${row.trailer_number} is marked CANCELLED and was not queued for departure.`,
+        reason: `${trailerNumber} is marked CANCELLED and was not queued for departure.`,
       });
       continue;
     }
 
     if (row.list_section === "stand-by") {
       standBy.push({
-        trailerNumber: row.trailer_number,
+        trailerNumber,
         sourceLine: row.sourceLine,
-        reason: `${row.trailer_number} is listed under STAND-BY and was not queued as a normal departure.`,
+        reason: `${trailerNumber} is listed under STAND-BY and was not queued as a normal departure.`,
       });
       continue;
     }
 
     if (row.list_section === "outstanding") {
       outstanding.push({
-        trailerNumber: row.trailer_number,
+        trailerNumber,
         sourceLine: row.sourceLine,
-        reason: `${row.trailer_number} is listed under OUTSTANDING and was not queued as a normal departure.`,
+        reason: `${trailerNumber} is listed under OUTSTANDING and was not queued as a normal departure.`,
       });
       continue;
     }
 
-    if (seen.has(row.trailer_number)) {
+    if (seen.has(trailerNumber)) {
       duplicates.push({
-        trailerNumber: row.trailer_number,
+        trailerNumber,
         sourceLine: row.sourceLine,
-        reason: `${row.trailer_number} appears more than once in the import.`,
+        reason: `${trailerNumber} appears more than once in the import.`,
       });
       continue;
     }
 
-    seen.add(row.trailer_number);
-    const matches = byNumber.get(row.trailer_number) ?? [];
+    seen.add(trailerNumber);
+    const matches = byNumber.get(trailerNumber) ?? [];
+    const resolved = resolveDepartureTrailerMatch(matches);
 
-    if (matches.length === 0) {
+    if (resolved.status === "not_found") {
       invalid.push({
-        trailerNumber: row.trailer_number,
+        trailerNumber,
         sourceLine: row.sourceLine,
-        reason: `${row.trailer_number} was not found in current trailer records.`,
+        reason: `${trailerNumber} was not found in current trailer records.`,
       });
       continue;
     }
 
-    if (matches.length > 1) {
-      warnings.push(`${row.trailer_number} matched more than one trailer record and was not imported.`);
+    if (resolved.status === "conflict") {
+      warnings.push(`${trailerNumber} matches more than one current trailer record and was not imported.`);
       invalid.push({
-        trailerNumber: row.trailer_number,
+        trailerNumber,
         sourceLine: row.sourceLine,
-        reason: `${row.trailer_number} matched multiple trailer records. Resolve the duplicate before importing.`,
+        reason: `${trailerNumber} matches more than one current trailer record. Resolve the duplicate before importing.`,
       });
       continue;
     }
 
-    const trailer = matches[0];
+    if (resolved.status === "already_departed") {
+      alreadyDeparted.push({
+        trailerNumber,
+        sourceLine: row.sourceLine,
+        reason: `${trailerNumber} has already departed.`,
+      });
+      continue;
+    }
+
+    const trailer = resolved.trailer;
     if (!isMissingDepartureDate(trailer.departure_date) || normalizeText(trailer.operational_status) === "departed") {
       alreadyDeparted.push({
-        trailerNumber: row.trailer_number,
+        trailerNumber,
         sourceLine: row.sourceLine,
-        reason: `${row.trailer_number} has already departed.`,
+        reason: `${trailerNumber} has already departed.`,
       });
       continue;
     }
 
     if (!isEligibleForDeparture(trailer)) {
       ineligible.push({
-        trailerNumber: row.trailer_number,
+        trailerNumber,
         sourceLine: row.sourceLine,
         reason: trailer.is_local === true
-          ? `${row.trailer_number} is a local trailer and cannot depart through this list.`
-          : `${row.trailer_number} is not eligible for departure.`,
+          ? `${trailerNumber} is a local trailer and cannot depart through this list.`
+          : `${trailerNumber} is not eligible for departure.`,
       });
       continue;
     }
 
     if (row.list_section === "additional") {
-      warnings.push(`${row.trailer_number} is listed as ADDITIONAL.`);
+      warnings.push(`${trailerNumber} is listed as ADDITIONAL.`);
     }
 
     if (row.destination || row.vessel_or_sailing || row.departure_at || row.haz || row.fs_pf || row.commodity || row.unit_reg || row.temperature) {
-      warnings.push(`${row.trailer_number}: extra list fields were shown for review only and will not change the existing departure record.`);
+      warnings.push(`${trailerNumber}: extra list fields were shown for review only and will not change the existing departure record.`);
     }
 
-    accepted.push({ ...row, trailer });
+    accepted.push({ ...row, trailer_number: trailerNumber, trailer });
   }
 
   if (

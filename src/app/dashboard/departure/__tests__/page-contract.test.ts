@@ -38,6 +38,16 @@ describe("Departure page lifecycle contract", () => {
     expect(undoHandler).not.toContain("router.push");
   });
 
+  it("confirms imported departures using the preview current trailer id", () => {
+    const confirmHandler = pageSource.match(/const handleConfirmImportedDepartures[\s\S]*?\n  const handleUndoLastDeparture/)?.[0] ?? "";
+
+    expect(confirmHandler).toContain("resolveDepartureImportConfirmTrailers(importPreview, trailers)");
+    expect(confirmHandler).toContain("isEligibleForDeparture");
+    expect(confirmHandler).toContain("await runConfirmedDepartures(");
+    expect(pageSource).toContain('.is("departure_date", null)');
+    expect(pageSource).toContain("confirmTrailerDeparture");
+  });
+
   it("excludes reserved trailers from departure eligibility and re-checks on write", () => {
     expect(pageSource).toContain("withTrailerJobCommitments");
     expect(pageSource).toContain("confirmTrailerDeparture");

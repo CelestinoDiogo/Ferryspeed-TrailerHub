@@ -10,7 +10,7 @@ import { resolveAuditOperatorName } from "@/lib/trailer-audit-log";
 import { confirmTrailerDeparture, type DepartureTransitionSnapshot } from "@/lib/operations/confirm-departure";
 import { DepartureUndoConflictError, undoDeparture } from "@/lib/operations/departure-lifecycle";
 import { syncTrailerCurrentOperationalState } from "@/lib/operations/trailer-current-state";
-import { isEligibleForDeparture, type DepartureImportPreview } from "@/lib/imports/departure-import";
+import { isEligibleForDeparture, resolveDepartureImportConfirmTrailers, type DepartureImportPreview } from "@/lib/imports/departure-import";
 import {
   DELIVERY_BOOKING_RELEASE_STATUS_QUERY,
   getTrailerIdsReservedByActiveDeliveryBookings,
@@ -667,9 +667,11 @@ export default function DeparturePage() {
   };
 
   const handleConfirmImportedDepartures = async () => {
-    const accepted = importPreview?.accepted ?? [];
-    const targets = accepted
-      .map((row) => trailers.find((item) => item.id === row.trailer.id) ?? row.trailer)
+    if (!importPreview) {
+      return;
+    }
+
+    const targets = resolveDepartureImportConfirmTrailers(importPreview, trailers)
       .filter((row) => isEligibleForDeparture(row))
       .map((row) => row.id);
 
