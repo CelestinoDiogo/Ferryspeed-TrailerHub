@@ -11,6 +11,12 @@ import {
   getReadinessEmoji,
   getReadinessLabel,
 } from "@/lib/operational-readiness";
+import {
+  formatOperationalDeliveryOverdueBadge,
+  getOperationalDeliveryOverdueDays,
+  selectOperationalDeliveriesForDay,
+  selectPlannedDeliveriesForDay,
+} from "@/lib/delivery-operational-day";
 import { calculateCollectionAging } from "@/lib/collection-aging";
 import { buildPriorityQueue, type OpsBooking, type OpsTrailer } from "@/lib/operations-centre-utils";
 import {
@@ -86,15 +92,6 @@ const toDriverResponseLabel = (value: "ok" | "completed" | "arrived" | "delayed"
   }
 
   return value.toUpperCase();
-};
-
-const sortTodayDeliveries = (a: DeliveryRow, b: DeliveryRow) => {
-  const ta = a.delivery_time ?? "99:99";
-  const tb = b.delivery_time ?? "99:99";
-  if (ta !== tb) return ta < tb ? -1 : 1;
-  const an = (a.trailer_number ?? "").toUpperCase();
-  const bn = (b.trailer_number ?? "").toUpperCase();
-  return an.localeCompare(bn);
 };
 
 export default function OperationsCentrePage() {
@@ -200,7 +197,12 @@ export default function OperationsCentrePage() {
   }, []);
 
   const todayDeliveries = useMemo(
-    () => bookings.filter((b) => getDateKey(b.delivery_date) === todayKey && b.status !== "cancelled").sort(sortTodayDeliveries),
+    () => selectOperationalDeliveriesForDay(bookings, todayKey),
+    [bookings, todayKey]
+  );
+
+  const plannedTodayDeliveries = useMemo(
+    () => selectPlannedDeliveriesForDay(bookings, todayKey).filter((booking) => booking.status !== "cancelled"),
     [bookings, todayKey]
   );
 
@@ -220,9 +222,11 @@ export default function OperationsCentrePage() {
   );
 
   const workload: WorkloadSummary = useMemo(() => {
-    const deliveriesToday = todayDeliveries.length;
+    const deliveriesToday = plannedTodayDeliveries.length;
     const collectionsCount = collectionsPending.length;
-    const totalPlannedMovements = deliveriesToday + collectionsCount + plannedArrivals + plannedDepartures;
+    const plannedTodayIds = new Set(plannedTodayDeliveries.map((booking) => booking.id));
+    const collectionsOutsidePlannedToday = collectionsPending.filter((booking) => !plannedTodayIds.has(booking.id)).length;
+    const totalPlannedMovements = deliveriesToday + collectionsOutsidePlannedToday + plannedArrivals + plannedDepartures;
 
     return {
       totalPlannedMovements,
@@ -231,7 +235,7 @@ export default function OperationsCentrePage() {
       plannedArrivals,
       plannedDepartures,
     };
-  }, [todayDeliveries.length, collectionsPending.length, plannedArrivals, plannedDepartures]);
+  }, [plannedTodayDeliveries, collectionsPending, plannedArrivals, plannedDepartures]);
 
   const priorities = useMemo(() => {
     const queue = buildPriorityQueue(bookings, trailers, todayKey, 12);
@@ -568,6 +572,8 @@ export default function OperationsCentrePage() {
                         },
                         todayKey
                       );
+                      const overdueDays = getOperationalDeliveryOverdueDays(booking, todayKey);
+                      const isCarriedForward = (overdueDays ?? 0) > 0;
 
                       return (
                         <tr key={booking.id} className="border-t border-white/10">
@@ -581,7 +587,14 @@ export default function OperationsCentrePage() {
                               <span>{getReadinessLabel(readiness.level)}</span>
                             </span>
                           </td>
-                          <td className="px-2 py-3 text-slate-300">{statusLabel(booking.status)}</td>
+                          <td className="px-2 py-3 text-slate-300">
+                            <div>{statusLabel(booking.status)}</div>
+                            {isCarriedForward ? (
+                              <div className="mt-1 text-xs font-semibold text-rose-200">
+                                {formatOperationalDeliveryOverdueBadge(overdueDays ?? 0)}
+                              </div>
+                            ) : null}
+                          </td>
                           <td className="px-2 py-3">
                             <div className="flex flex-wrap gap-1.5">
                               <Link href={`/dashboard/trailers/${booking.trailer_id}`} className="rounded-lg border border-white/10 bg-slate-800 px-2 py-1 text-xs font-semibold text-white hover:bg-slate-700">View Trailer</Link>

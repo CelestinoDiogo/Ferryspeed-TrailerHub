@@ -12,8 +12,14 @@ import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
 import { formatAssignedDriverName } from "@/lib/delivery-driver-assignment";
 import { supabase } from "@/lib/supabase";
+import { addDays } from "@/lib/calendar-utils";
 import {
-  getDateKey,
+  formatOperationalDeliveryOverdueBadge,
+  getOperationalDeliveryOverdueDays,
+  selectOperationalDeliveriesForDay,
+  toDeliveryDateKey,
+} from "@/lib/delivery-operational-day";
+import {
   getLocalDateKey,
   calculateOperationalReadiness,
   getReadinessColor,
@@ -139,6 +145,7 @@ function DeliveriesPageContent() {
   const [statusChanging, setStatusChanging] = useState<string | null>(null);
   const [markingCollected, setMarkingCollected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const todayKey = useMemo(() => getLocalDateKey(), []);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -202,25 +209,26 @@ function DeliveriesPageContent() {
   }, []);
 
   const filteredBookings = useMemo(() => {
-    const today = getDateKey(new Date().toISOString());
-    const tomorrowDate = new Date(new Date().toISOString());
-    tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-    const tomorrow = getDateKey(tomorrowDate.toISOString());
+    const today = todayKey;
+    const tomorrow = addDays(today, 1);
 
     let filtered = bookings;
 
     if (filter === "today") {
-      filtered = bookings.filter((b) => getDateKey(b.delivery_date) === today);
+      filtered = selectOperationalDeliveriesForDay(bookings, today);
     } else if (filter === "tomorrow") {
-      filtered = bookings.filter((b) => getDateKey(b.delivery_date) === tomorrow);
+      filtered = bookings.filter((b) => toDeliveryDateKey(b.delivery_date) === tomorrow);
     } else if (filter === "upcoming") {
-      filtered = bookings.filter(
-        (b) =>
-          getDateKey(b.delivery_date)! > today! &&
-          b.status !== "delivered" &&
-          b.status !== "collected" &&
-          b.status !== "cancelled"
-      );
+      filtered = bookings.filter((b) => {
+        const deliveryDateKey = toDeliveryDateKey(b.delivery_date);
+        return Boolean(
+          deliveryDateKey &&
+            deliveryDateKey > today &&
+            b.status !== "delivered" &&
+            b.status !== "collected" &&
+            b.status !== "cancelled"
+        );
+      });
     } else if (filter === "waiting") {
       filtered = bookings.filter((b) => b.status === "waiting_collection");
     }
@@ -234,7 +242,7 @@ function DeliveriesPageContent() {
         escortFilter,
       ),
     );
-  }, [bookings, escortFilter, filter]);
+  }, [bookings, escortFilter, filter, todayKey]);
 
   const summaryTotals = useMemo(
     () => ({
@@ -495,6 +503,10 @@ function DeliveriesPageContent() {
             {filteredBookings.map((booking) => {
               const colors = statusColors[booking.status] || statusColors.scheduled;
               const nextStatus = getNextStatus(booking.status);
+              const overdueDays = filter === "today"
+                ? getOperationalDeliveryOverdueDays(booking, todayKey)
+                : null;
+              const isCarriedForward = (overdueDays ?? 0) > 0;
 
               // Calculate readiness
               const trailerForReadiness = booking.trailer_id
@@ -614,6 +626,15 @@ function DeliveriesPageContent() {
                         >
                           {statusLabel(booking.status)}
                         </div>
+
+                        {isCarriedForward ? (
+                          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-center text-xs font-semibold text-rose-200">
+                            {formatOperationalDeliveryOverdueBadge(overdueDays ?? 0)}
+                            <p className="mt-0.5 text-[10px] font-medium uppercase tracking-widest text-rose-300/80">
+                              Carried forward
+                            </p>
+                          </div>
+                        ) : null}
 
                         {nextStatus && booking.status !== "cancelled" ? (
                           <button

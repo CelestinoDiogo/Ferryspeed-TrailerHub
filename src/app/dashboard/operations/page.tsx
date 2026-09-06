@@ -17,6 +17,11 @@ import {
   isDeliveryReservationReactivation,
   reactivateDeliveryBooking,
 } from "@/lib/delivery-booking-availability";
+import {
+  formatOperationalDeliveryOverdueBadge,
+  getOperationalDeliveryOverdueDays,
+  selectOperationalDeliveriesForDay,
+} from "@/lib/delivery-operational-day";
 
 // ============================================================================
 // Types
@@ -497,10 +502,8 @@ export default function OperationsPage() {
 
         const trailersList = (trailersData ?? []) as Trailer[];
 
-        // Today's deliveries
-        const todayBookings = enrichedBookings.filter(
-          (b) => getDateKey(b.delivery_date) === todayKey
-        );
+        // Today's operational board: today's bookings in any status, plus prior-day open Deliveries.
+        const todayBookings = selectOperationalDeliveriesForDay(enrichedBookings, todayKey);
         setTodayDeliveries(todayBookings);
 
         // Exclude collected and cancelled from priority queue
@@ -742,11 +745,11 @@ export default function OperationsPage() {
   const deliveriesToday = todayDeliveries.length;
   const readyCount = todayDeliveries.filter((b) => b.status === "ready").length;
   const onDeliveryCount = todayDeliveries.filter((b) => b.status === "on_delivery").length;
-  const waitingCount = todayDeliveries.filter((b) => b.status === "waiting_collection").length;
   const alertCount = alerts.length;
 
   // All-time waiting collection counts (not just today)
   const allWaiting = allBookings.filter((b) => b.status === "waiting_collection");
+  const waitingCount = allWaiting.length;
   const overdueCollections = allWaiting.filter((b) => {
     const aging = calculateCollectionAging({ delivery_date: b.delivery_date, delivered_at: b.delivered_at, waiting_collection_since: b.waiting_collection_since, collection_due_date: b.collection_due_date });
     return aging.isOverdue;
@@ -937,6 +940,8 @@ export default function OperationsPage() {
                   {todayDeliveries.map((booking) => {
                     const colors = statusColors[booking.status] || statusColors.scheduled;
                     const nextStatus = getNextStatus(booking.status);
+                    const overdueDays = getOperationalDeliveryOverdueDays(booking, getLocalDateKey());
+                    const isCarriedForward = (overdueDays ?? 0) > 0;
 
                     return (
                       <div
@@ -950,6 +955,7 @@ export default function OperationsPage() {
                                 {formatTime(booking.delivery_time)}
                               </p>
                               <p className="text-cyan-300">{booking.trailer_number}</p>
+                              <p className="text-xs text-slate-400">{formatDate(booking.delivery_date)}</p>
                             </div>
                             <p className="mt-2 text-sm text-slate-300">
                               {booking.customer || booking.consignee || "Unknown"}{" "}
@@ -973,6 +979,11 @@ export default function OperationsPage() {
                             <span className={`rounded-full px-3 py-1 text-xs font-medium ${colors.bg} ${colors.text} border ${colors.border}`}>
                               {statusLabel(booking.status)}
                             </span>
+                            {isCarriedForward ? (
+                              <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs font-semibold text-rose-200">
+                                {formatOperationalDeliveryOverdueBadge(overdueDays ?? 0)}
+                              </span>
+                            ) : null}
 
                             <div className="flex flex-wrap gap-2 sm:flex-col sm:items-end">
                               <Link
