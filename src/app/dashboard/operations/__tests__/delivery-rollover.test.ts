@@ -3,8 +3,17 @@ import {
   selectOperationalDeliveriesForDay,
   selectPlannedDeliveriesForDay,
 } from "@/lib/delivery-operational-day";
+import { isDeliveryPendingMandatoryCollection } from "@/lib/mandatory-collections";
 
 const TODAY = "2026-08-13";
+
+const selectCollectionsPending = <T extends { status?: string | null }>(rows: readonly T[]) =>
+  rows.filter((booking) =>
+    isDeliveryPendingMandatoryCollection({
+      status: booking.status ?? "",
+      collected_at: null,
+    }),
+  );
 
 describe("Operations Delivery rollover", () => {
   it("includes carried-forward open Deliveries and today's completed jobs in the operational Today board", () => {
@@ -23,7 +32,7 @@ describe("Operations Delivery rollover", () => {
     const deliveriesToday = todayDeliveries.length;
     const readyCount = todayDeliveries.filter((booking) => booking.status === "ready").length;
     const onDeliveryCount = todayDeliveries.filter((booking) => booking.status === "on_delivery").length;
-    const allWaiting = bookings.filter((booking) => booking.status === "waiting_collection");
+    const collectionsPending = selectCollectionsPending(bookings);
 
     expect(todayDeliveries.map((booking) => booking.id)).toEqual([
       "overdue-ready",
@@ -35,7 +44,12 @@ describe("Operations Delivery rollover", () => {
     expect(deliveriesToday).toBe(5);
     expect(readyCount).toBe(1);
     expect(onDeliveryCount).toBe(1);
-    expect(allWaiting.map((booking) => booking.id)).toEqual(["today-waiting", "waiting"]);
+    expect(collectionsPending.map((booking) => booking.id)).toEqual([
+      "today-delivered",
+      "today-waiting",
+      "yesterday-delivered",
+      "waiting",
+    ]);
   });
 
   it("keeps prior-day collection-phase statuses off the Delivery board while Collection KPIs stay all-outstanding", () => {
@@ -47,10 +61,10 @@ describe("Operations Delivery rollover", () => {
     ];
 
     const todayDeliveries = selectOperationalDeliveriesForDay(bookings, TODAY);
-    const collectionsPending = bookings.filter((booking) => booking.status === "waiting_collection");
+    const collectionsPending = selectCollectionsPending(bookings);
 
     expect(todayDeliveries.map((booking) => booking.id)).toEqual(["open", "today-waiting"]);
-    expect(collectionsPending.map((booking) => booking.id)).toEqual(["waiting", "today-waiting"]);
+    expect(collectionsPending.map((booking) => booking.id)).toEqual(["delivered", "waiting", "today-waiting"]);
     expect(todayDeliveries.some((booking) => booking.id === "waiting")).toBe(false);
     expect(todayDeliveries.some((booking) => booking.id === "delivered")).toBe(false);
   });

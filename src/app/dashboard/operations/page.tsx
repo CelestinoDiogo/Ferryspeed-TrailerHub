@@ -22,6 +22,7 @@ import {
   getOperationalDeliveryOverdueDays,
   selectOperationalDeliveriesForDay,
 } from "@/lib/delivery-operational-day";
+import { isDeliveryPendingMandatoryCollection } from "@/lib/mandatory-collections";
 
 // ============================================================================
 // Types
@@ -168,6 +169,12 @@ const getTimeUntil = (timeStr?: string | null): number | null => {
   }
 };
 
+const isPendingMandatoryCollection = (booking: Pick<DeliveryBooking, "status">) =>
+  isDeliveryPendingMandatoryCollection({
+    status: booking.status,
+    collected_at: null,
+  });
+
 const getNextStatus = (currentStatus: string) => {
   const sequence: Record<string, string> = {
     scheduled: "ready",
@@ -205,8 +212,8 @@ const calculatePriority = (
   const isCompleted = booking.status === "collected" || booking.status === "cancelled";
   const isLoadedStatus = (s?: string | null) => s?.trim().toLowerCase() === "loaded";
 
-  // Critical: delivery date is before today and not completed
-  if (deliveryKey && deliveryKey < todayKey && !isCompleted) {
+  // Critical: delivery date is before today and still open Delivery work
+  if (deliveryKey && deliveryKey < todayKey && !isCompleted && !isPendingMandatoryCollection(booking)) {
     return { priority: "critical", reason: "Delivery overdue.", minutesUntil };
   }
 
@@ -263,7 +270,7 @@ const calculatePriority = (
 // Alert Generation Logic
 // ============================================================================
 
-const generateAlerts = (
+export const generateAlerts = (
   bookings: DeliveryBooking[],
   trailers: Trailer[],
   todayKey: string
@@ -271,16 +278,46 @@ const generateAlerts = (
   const alerts: OperationalAlert[] = [];
   const seenBookingIds = new Set<string>();
 
-  // Alert: delivery is overdue and not collected or cancelled
+  // Alert: open Delivery work is overdue (collection-phase bookings are follow-up, not Delivery Overdue)
   bookings.forEach((booking) => {
     if (seenBookingIds.has(booking.id)) return;
     const deliveryKey = getDateKey(booking.delivery_date);
-    if (deliveryKey && deliveryKey < todayKey && booking.status !== "collected" && booking.status !== "cancelled") {
+    if (
+      deliveryKey &&
+      deliveryKey < todayKey &&
+      booking.status !== "collected" &&
+      booking.status !== "cancelled" &&
+      !isPendingMandatoryCollection(booking)
+    ) {
       alerts.push({
         id: `overdue_${booking.id}`,
         severity: "critical",
         title: "Delivery Overdue",
         description: `Delivery scheduled for ${formatDate(booking.delivery_date)} is still ${statusLabel(booking.status).toLowerCase()}.`,
+        bookingId: booking.id,
+        trailerNumber: booking.trailer_number ?? undefined,
+      });
+      seenBookingIds.add(booking.id);
+    }
+  });
+
+  // Alert: outstanding mandatory Collection — Collection follow-up wins over Delivery Overdue
+  bookings.forEach((booking) => {
+    if (seenBookingIds.has(booking.id)) return;
+    if (isPendingMandatoryCollection(booking)) {
+      const aging = calculateCollectionAging({
+        delivery_date: booking.delivery_date,
+        delivered_at: booking.delivered_at,
+        waiting_collection_since: booking.waiting_collection_since,
+        collection_due_date: booking.collection_due_date,
+      });
+      const severity = getCollectionSeverity(aging);
+      const overdueNote = aging.isOverdue && aging.overdueDays ? ` ${aging.overdueDays}d overdue.` : "";
+      alerts.push({
+        id: `waiting_${booking.id}`,
+        severity,
+        title: severity === "critical" ? "Collection Overdue" : "Collection Pending",
+        description: `${booking.customer || booking.consignee || "Unknown"} (${booking.trailer_number ?? "—"}) — ${formatCollectionDuration(aging.waitingHours)} waiting. Collection status: ${aging.agingLabel}.${overdueNote}`,
         bookingId: booking.id,
         trailerNumber: booking.trailer_number ?? undefined,
       });
@@ -380,30 +417,6 @@ const generateAlerts = (
         });
         seenBookingIds.add(booking.id);
       }
-    }
-  });
-
-  // Alert: booking status is waiting_collection — use aging to set severity
-  bookings.forEach((booking) => {
-    if (seenBookingIds.has(booking.id)) return;
-    if (booking.status === "waiting_collection") {
-      const aging = calculateCollectionAging({
-        delivery_date: booking.delivery_date,
-        delivered_at: booking.delivered_at,
-        waiting_collection_since: booking.waiting_collection_since,
-        collection_due_date: booking.collection_due_date,
-      });
-      const severity = getCollectionSeverity(aging);
-      const overdueNote = aging.isOverdue && aging.overdueDays ? ` ${aging.overdueDays}d overdue.` : "";
-      alerts.push({
-        id: `waiting_${booking.id}`,
-        severity,
-        title: severity === "critical" ? "Collection Overdue" : "Waiting For Collection",
-        description: `${booking.customer || booking.consignee || "Unknown"} (${booking.trailer_number ?? "—"}) — ${formatCollectionDuration(aging.waitingHours)} waiting. Collection status: ${aging.agingLabel}.${overdueNote}`,
-        bookingId: booking.id,
-        trailerNumber: booking.trailer_number ?? undefined,
-      });
-      seenBookingIds.add(booking.id);
     }
   });
 
@@ -747,18 +760,18 @@ export default function OperationsPage() {
   const onDeliveryCount = todayDeliveries.filter((b) => b.status === "on_delivery").length;
   const alertCount = alerts.length;
 
-  // All-time waiting collection counts (not just today)
-  const allWaiting = allBookings.filter((b) => b.status === "waiting_collection");
-  const waitingCount = allWaiting.length;
-  const overdueCollections = allWaiting.filter((b) => {
+  // All-time outstanding Collection follow-up (not just today)
+  const collectionsPending = allBookings.filter((booking) => isPendingMandatoryCollection(booking));
+  const collectionsPendingCount = collectionsPending.length;
+  const overdueCollections = collectionsPending.filter((b) => {
     const aging = calculateCollectionAging({ delivery_date: b.delivery_date, delivered_at: b.delivered_at, waiting_collection_since: b.waiting_collection_since, collection_due_date: b.collection_due_date });
     return aging.isOverdue;
   }).length;
-  const attentionRequiredCollections = allWaiting.filter((b) => {
+  const attentionRequiredCollections = collectionsPending.filter((b) => {
     const aging = calculateCollectionAging({ delivery_date: b.delivery_date, delivered_at: b.delivered_at, waiting_collection_since: b.waiting_collection_since, collection_due_date: b.collection_due_date });
     return aging.agingLevel === "red";
   }).length;
-  const oldestWaitingHours = allWaiting.reduce((max, b) => {
+  const oldestWaitingHours = collectionsPending.reduce((max, b) => {
     const aging = calculateCollectionAging({ delivery_date: b.delivery_date, delivered_at: b.delivered_at, waiting_collection_since: b.waiting_collection_since, collection_due_date: b.collection_due_date });
     return Math.max(max, aging.waitingHours);
   }, 0);
@@ -876,8 +889,8 @@ export default function OperationsPage() {
               </article>
 
               <article className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 shadow-lg shadow-black/20 backdrop-blur">
-                <p className="text-xs uppercase tracking-[0.25em] text-slate-500">Waiting Collection</p>
-                <p className="mt-2 text-2xl font-bold text-amber-300">{waitingCount}</p>
+                <p className="text-xs uppercase tracking-[0.25em] text-slate-500">Collections Pending</p>
+                <p className="mt-2 text-2xl font-bold text-amber-300">{collectionsPendingCount}</p>
               </article>
 
               <article className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 shadow-lg shadow-black/20 backdrop-blur">
@@ -904,16 +917,16 @@ export default function OperationsPage() {
               </article>
             </section>
 
-            {/* Waiting Collection Summary */}
-            {allWaiting.length > 0 ? (
+            {/* Collections Pending Summary */}
+            {collectionsPending.length > 0 ? (
               <section className="rounded-3xl border border-purple-500/20 bg-purple-500/5 p-4 shadow-lg shadow-black/20 backdrop-blur sm:p-5">
                 <div className="flex flex-wrap items-center gap-3">
-                  <p className="text-sm font-semibold uppercase tracking-[0.3em] text-purple-400">Waiting Collection</p>
-                  <span className="rounded-full border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 text-xs text-purple-300">{allWaiting.length} total</span>
+                  <p className="text-sm font-semibold uppercase tracking-[0.3em] text-purple-400">Collections Pending</p>
+                  <span className="rounded-full border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 text-xs text-purple-300">{collectionsPending.length} total</span>
                   <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-300">Oldest waiting: {formatCollectionDuration(oldestWaitingHours)}</span>
                   <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-xs text-rose-300">Attention required: {attentionRequiredCollections}</span>
                   {overdueCollections > 0 ? <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-xs text-rose-300">{overdueCollections} overdue</span> : null}
-                  <Link href="/dashboard/deliveries?filter=waiting" className="ml-auto text-xs text-purple-400 hover:underline">View All →</Link>
+                  <Link href="/dashboard/collections" className="ml-auto text-xs text-purple-400 hover:underline">View All →</Link>
                 </div>
               </section>
             ) : null}
