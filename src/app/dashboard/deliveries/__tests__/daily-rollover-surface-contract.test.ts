@@ -21,6 +21,7 @@ describe("Delivery daily rollover surface contracts", () => {
     expect(operationsCentre).toContain("selectOperationalDeliveriesForDay(bookings, todayKey)");
     expect(operationsCentre).toContain("selectPlannedDeliveriesForDay(bookings, todayKey)");
     expect(operationsCentre).toContain("collectionsOutsidePlannedToday");
+    expect(operationsCentre).toContain("isDeliveryPendingMandatoryCollection");
     expect(operationsCentre).not.toContain("getDateKey(b.delivery_date) === todayKey && b.status !== \"cancelled\"");
   });
 

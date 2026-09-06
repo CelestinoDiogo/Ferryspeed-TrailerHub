@@ -18,6 +18,7 @@ import {
   selectPlannedDeliveriesForDay,
 } from "@/lib/delivery-operational-day";
 import { calculateCollectionAging } from "@/lib/collection-aging";
+import { isDeliveryPendingMandatoryCollection } from "@/lib/mandatory-collections";
 import { buildPriorityQueue, type OpsBooking, type OpsTrailer } from "@/lib/operations-centre-utils";
 import {
   buildActiveDeliveryStatusByTrailerId,
@@ -207,7 +208,12 @@ export default function OperationsCentrePage() {
   );
 
   const collectionsPending = useMemo(
-    () => bookings.filter((b) => b.status === "waiting_collection"),
+    () => bookings.filter((booking) =>
+      isDeliveryPendingMandatoryCollection({
+        status: booking.status,
+        collected_at: null,
+      }),
+    ),
     [bookings]
   );
 
@@ -732,7 +738,7 @@ export default function OperationsCentrePage() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold uppercase tracking-[0.3em] text-purple-300">Collection Work</p>
-                  <h2 className="mt-1 text-lg font-semibold text-white">Waiting collections with driver context</h2>
+                  <h2 className="mt-1 text-lg font-semibold text-white">Collections pending with driver context</h2>
                 </div>
                 <span className="rounded-full border border-purple-500/30 bg-purple-500/10 px-3 py-1 text-xs font-semibold text-purple-200">
                   {collectionsPending.length}
@@ -741,13 +747,14 @@ export default function OperationsCentrePage() {
 
               <div className="mt-4 space-y-3">
                 {collectionsPending.length === 0 ? (
-                  <p className="text-sm text-slate-400">No waiting collections require driver follow-up.</p>
+                  <p className="text-sm text-slate-400">No collections pending require driver follow-up.</p>
                 ) : (
                   collectionsPending.map((booking) => (
                     <article key={booking.id} className="rounded-2xl border border-white/10 bg-slate-950/60 p-4">
                       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                         <div className="space-y-1">
                           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-purple-300">Collection</p>
+                          <p className="text-xs font-semibold text-slate-400">{statusLabel(booking.status)}</p>
                           <p className="text-lg font-semibold text-white">{booking.trailer_number ?? "--"}</p>
                           <p className="text-sm text-slate-300">{booking.customer || booking.consignee || "--"}</p>
                           <p className="text-xs text-slate-400">Location: {booking.delivery_location || "--"}</p>
@@ -841,7 +848,7 @@ export default function OperationsCentrePage() {
             <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <article className="rounded-2xl border border-white/10 bg-slate-900/70 p-4"><p className="text-xs uppercase tracking-[0.25em] text-slate-500">Trailers in Compound</p><p className="mt-2 text-2xl font-bold text-white">{yardStatus.trailersInCompound}</p></article>
               <article className="rounded-2xl border border-white/10 bg-slate-900/70 p-4"><p className="text-xs uppercase tracking-[0.25em] text-slate-500">Compound Occupancy</p><p className="mt-2 text-2xl font-bold text-cyan-300">{yardStatus.compoundOccupancy}%</p></article>
-              <article className="rounded-2xl border border-white/10 bg-slate-900/70 p-4"><p className="text-xs uppercase tracking-[0.25em] text-slate-500">Waiting Collections</p><p className="mt-2 text-2xl font-bold text-purple-300">{yardStatus.waitingCollections}</p></article>
+              <article className="rounded-2xl border border-white/10 bg-slate-900/70 p-4"><p className="text-xs uppercase tracking-[0.25em] text-slate-500">Collections Pending</p><p className="mt-2 text-2xl font-bold text-purple-300">{yardStatus.waitingCollections}</p></article>
               <article className="rounded-2xl border border-white/10 bg-slate-900/70 p-4"><p className="text-xs uppercase tracking-[0.25em] text-slate-500">Need Preparation</p><p className="mt-2 text-2xl font-bold text-amber-300">{yardStatus.needPreparation}</p></article>
               <article className="rounded-2xl border border-white/10 bg-slate-900/70 p-4"><p className="text-xs uppercase tracking-[0.25em] text-slate-500">Attention Required</p><p className="mt-2 text-2xl font-bold text-rose-300">{yardStatus.attentionRequired}</p></article>
             </section>
