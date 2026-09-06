@@ -24,6 +24,12 @@ import {
 import { CLOSE_STOCK_CHECK_CONFIRMATION, COMPLETE_STOCK_CHECK_CONFIRMATION } from "@/lib/compound-stock-check-session";
 import { syncTrailerCurrentOperationalState } from "@/lib/operations/trailer-current-state";
 import {
+  buildStockCheckLoadDetailsPayload,
+  emptyStockCheckLoadDetails,
+  trailerRowToStockCheckLoadDetails,
+  type StockCheckLoadDetailsForm,
+} from "@/lib/stock-check-load-details";
+import {
   formatDateTime,
   formatStatusLabel,
   isOpenStockCheckStatus,
@@ -91,9 +97,12 @@ type ChangePositionRpcRow = {
 
 type PendingLoadStatusChange = {
   stockCheckItemId: string;
+  trailerId: string;
   trailerNumber: string;
   currentStatus: TrailerLoadStatus;
   newStatus: TrailerLoadStatus;
+  loadDetails: StockCheckLoadDetailsForm;
+  originalLoadDetails: StockCheckLoadDetailsForm;
 };
 
 type PendingPositionChange = {
@@ -1092,7 +1101,7 @@ export default function CompoundStockCheckPage() {
     await markTrailerMissing(trailerNumber);
   };
 
-  const openLoadStatusChange = (item: StockCheckItem) => {
+  const openLoadStatusChange = async (item: StockCheckItem) => {
     if (!item.trailer_id) {
       showScanNotice("This trailer cannot be changed because it has no linked trailer record.", "warning");
       return;
@@ -1104,11 +1113,26 @@ export default function CompoundStockCheckPage() {
       return;
     }
 
+    const newStatus: TrailerLoadStatus = currentStatus === "empty" ? "loaded" : "empty";
+    let originalLoadDetails = emptyStockCheckLoadDetails();
+
+    if (newStatus === "loaded") {
+      const { data } = await supabase
+        .from("trailers")
+        .select("consignee, customer, load_description, container_number, notes")
+        .eq("id", item.trailer_id)
+        .maybeSingle();
+      originalLoadDetails = trailerRowToStockCheckLoadDetails(data);
+    }
+
     setPendingLoadStatusChange({
       stockCheckItemId: item.id,
+      trailerId: item.trailer_id,
       trailerNumber: item.trailer_number ?? "Unknown",
       currentStatus,
-      newStatus: currentStatus === "empty" ? "loaded" : "empty",
+      newStatus,
+      loadDetails: { ...originalLoadDetails },
+      originalLoadDetails,
     });
   };
 
@@ -1169,6 +1193,14 @@ export default function CompoundStockCheckPage() {
 
     try {
       const operatorName = await resolveOperatorName();
+      const loadDetailsPayload =
+        pendingLoadStatusChange.newStatus === "loaded"
+          ? buildStockCheckLoadDetailsPayload(
+              pendingLoadStatusChange.loadDetails,
+              pendingLoadStatusChange.originalLoadDetails,
+            )
+          : {};
+      const hasLoadDetails = Object.keys(loadDetailsPayload).length > 0;
 
       const { data, error } = await supabase.rpc("correct_stock_check_trailer_load_status", {
         p_stock_check_id: openStockCheck.id,
@@ -1177,6 +1209,7 @@ export default function CompoundStockCheckPage() {
         p_new_load_status: pendingLoadStatusChange.newStatus === "empty" ? "Empty" : "Loaded",
         p_reason: "Stock Check physical observation",
         p_performed_by: operatorName,
+        ...(hasLoadDetails ? { p_load_details: loadDetailsPayload } : {}),
       });
 
       if (error) {
@@ -1891,7 +1924,7 @@ export default function CompoundStockCheckPage() {
                               {item.trailer_id ? (
                                 <button
                                   type="button"
-                                  onClick={() => openLoadStatusChange(item)}
+                                  onClick={() => void openLoadStatusChange(item)}
                                   disabled={isChangingLoadStatus || isMarking || isChangingPosition || !canMutateOpenCheck}
                                   aria-label={`Change load status for trailer ${item.trailer_number ?? "unknown"}`}
                                   className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
@@ -2022,7 +2055,7 @@ export default function CompoundStockCheckPage() {
 
       {pendingLoadStatusChange ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 px-4" role="dialog" aria-modal="true" aria-label="Confirm load status change">
-          <AppCard className="w-full max-w-lg">
+          <AppCard className="max-h-[90vh] w-full max-w-lg overflow-y-auto">
             <div className="p-5 md:p-6">
               <h2 className="text-lg font-semibold text-slate-950">Confirm Operational Correction</h2>
               <p className="mt-3 text-sm text-slate-600">This will update the trailer&apos;s current load status in TrailerHub.</p>
@@ -2041,6 +2074,99 @@ export default function CompoundStockCheckPage() {
                   <dd className="mt-1">{pendingLoadStatusChange.newStatus === "empty" ? "Empty" : "Loaded"}</dd>
                 </div>
               </dl>
+
+              {pendingLoadStatusChange.newStatus === "loaded" ? (
+                <section className="mt-5 space-y-3" aria-label="Loaded details">
+                  <div>
+                    <h3 className="text-sm font-semibold uppercase tracking-[0.18em] text-slate-900">Loaded Details</h3>
+                    <p className="mt-1 text-xs text-slate-500">Load details are optional and can be completed later.</p>
+                  </div>
+                  <label className="block text-sm font-semibold text-slate-900">
+                    Consignee
+                    <input
+                      value={pendingLoadStatusChange.loadDetails.consignee}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setPendingLoadStatusChange((current) =>
+                          current ? { ...current, loadDetails: { ...current.loadDetails, consignee: value } } : current,
+                        );
+                      }}
+                      disabled={isChangingLoadStatus}
+                      autoComplete="off"
+                      className="mt-1.5 w-full rounded-xl border-2 border-cyan-300 bg-white px-3 py-3 text-base font-semibold text-slate-900 outline-none focus:border-cyan-500"
+                      placeholder="Consignee"
+                    />
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Customer
+                    <input
+                      value={pendingLoadStatusChange.loadDetails.customer}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setPendingLoadStatusChange((current) =>
+                          current ? { ...current, loadDetails: { ...current.loadDetails, customer: value } } : current,
+                        );
+                      }}
+                      disabled={isChangingLoadStatus}
+                      autoComplete="off"
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-cyan-500"
+                      placeholder="Customer"
+                    />
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Load Description
+                    <input
+                      value={pendingLoadStatusChange.loadDetails.load_description}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setPendingLoadStatusChange((current) =>
+                          current
+                            ? { ...current, loadDetails: { ...current.loadDetails, load_description: value } }
+                            : current,
+                        );
+                      }}
+                      disabled={isChangingLoadStatus}
+                      autoComplete="off"
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-cyan-500"
+                      placeholder="Load description"
+                    />
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Container Number
+                    <input
+                      value={pendingLoadStatusChange.loadDetails.container_number}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setPendingLoadStatusChange((current) =>
+                          current
+                            ? { ...current, loadDetails: { ...current.loadDetails, container_number: value } }
+                            : current,
+                        );
+                      }}
+                      disabled={isChangingLoadStatus}
+                      autoComplete="off"
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-cyan-500"
+                      placeholder="Container number"
+                    />
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Notes
+                    <textarea
+                      value={pendingLoadStatusChange.loadDetails.notes}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setPendingLoadStatusChange((current) =>
+                          current ? { ...current, loadDetails: { ...current.loadDetails, notes: value } } : current,
+                        );
+                      }}
+                      disabled={isChangingLoadStatus}
+                      rows={2}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-cyan-500"
+                      placeholder="Internal notes"
+                    />
+                  </label>
+                </section>
+              ) : null}
 
               <div className="mt-5 flex justify-end gap-2">
                 <button

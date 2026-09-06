@@ -928,6 +928,7 @@ export type Database = {
           p_new_load_status: string;
           p_reason?: string | null;
           p_performed_by?: string | null;
+          p_load_details?: Json;
         };
         Returns: {
           stock_check_item_id: string;
