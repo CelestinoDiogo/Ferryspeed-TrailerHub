@@ -548,6 +548,31 @@ describe("SupervisorMobileDashboard", () => {
     expect(within(card).getByRole("button", { name: "Arrived" })).toBeDisabled();
   });
 
+  it("disables Arrived when the selected vessel list is not confirmed", async () => {
+    const base = buildBaseData();
+    tableData = {
+      ...base,
+      vessel_operations: base.vessel_operations.map((row) =>
+        row.id === "op-1" ? { ...row, list_status: "draft" } : row,
+      ),
+    };
+
+    render(<SupervisorMobileDashboard />);
+    await openVesselWorkspace();
+
+    expect(screen.getByText(/Vessel list is not confirmed/i)).toBeInTheDocument();
+    expect(within(getTrailerCard("FS1001")).getByRole("button", { name: "Arrived" })).toBeDisabled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps Arrived available on a confirmed vessel list", async () => {
+    render(<SupervisorMobileDashboard />);
+    await openVesselWorkspace();
+
+    expect(screen.queryByText(/Vessel list is not confirmed/i)).not.toBeInTheDocument();
+    expect(within(getTrailerCard("FS1001")).getByRole("button", { name: "Arrived" })).toBeEnabled();
+  });
+
   it("keeps vessel counts scoped to the selected operation when vessel names repeat", async () => {
     tableData = {
       ...buildBaseData(),
@@ -901,6 +926,26 @@ describe("SupervisorMobileDashboard", () => {
     expect(speechSynthesisMock.speak).not.toHaveBeenCalled();
   });
 
+  it("rejects a voice Arrived command when the vessel list is not confirmed", async () => {
+    const base = buildBaseData();
+    tableData = {
+      ...base,
+      vessel_operations: base.vessel_operations.map((row) =>
+        row.id === "op-1" ? { ...row, list_status: "draft" } : row,
+      ),
+    };
+
+    const view = render(<SupervisorMobileDashboard />);
+    const user = await openVesselWorkspace();
+
+    await triggerVoiceCommand(user, view.rerender, "Mark FS1001 arrived", false);
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/List must be confirmed before arrivals/i).length).toBeGreaterThan(0);
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("does not break when speech synthesis is unsupported", async () => {
     Object.defineProperty(window, "speechSynthesis", {
       configurable: true,
@@ -1037,12 +1082,14 @@ describe("SupervisorMobileDashboard", () => {
     expect(within(deliveryCard).getByText("Reserved - Delivery")).toBeInTheDocument();
     expect(within(deliveryCard).queryByRole("button", { name: /Move/i })).not.toBeInTheDocument();
     expect(within(deliveryCard).queryByRole("button", { name: /Change to Local/i })).not.toBeInTheDocument();
-    expect(within(deliveryCard).getByRole("button", { name: "Mark Loaded" })).toBeInTheDocument();
+    expect(within(deliveryCard).getByRole("button", { name: "Mark Loaded" })).toBeDisabled();
+    expect(within(deliveryCard).getByText("Load status correction unavailable. Reserved - Delivery.")).toBeInTheDocument();
 
     const exportCard = getTrailerCard("FS1002");
     expect(within(exportCard).getByText("Reserved - Export")).toBeInTheDocument();
     expect(within(exportCard).queryByRole("button", { name: /Change to Local/i })).not.toBeInTheDocument();
-    expect(within(exportCard).getByRole("button", { name: "Mark Empty" })).toBeInTheDocument();
+    expect(within(exportCard).getByRole("button", { name: "Mark Empty" })).toBeDisabled();
+    expect(within(exportCard).getByText("Load status correction unavailable. Reserved - Export.")).toBeInTheDocument();
   });
 
   it("highlights Loaded Compound trailers in blue with a LOADED badge", async () => {
@@ -1185,5 +1232,71 @@ describe("SupervisorMobileDashboard", () => {
     await waitFor(() => {
       expect(screen.getByText("Departures Mobile Access")).toBeInTheDocument();
     });
+  });
+
+  it("offers Mark Loaded and Mark Empty for unreserved eligible Compound trailers", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<SupervisorMobileDashboard />);
+    const user = userEvent.setup();
+    const compoundButtons = await screen.findAllByRole("button", { name: "Compound" });
+    await user.click(compoundButtons[compoundButtons.length - 1]);
+
+    const emptyCard = getTrailerCard("FS1001");
+    expect(within(emptyCard).getByRole("button", { name: "Mark Loaded" })).toBeEnabled();
+    const loadedCard = getTrailerCard("FS1002");
+    expect(within(loadedCard).getByRole("button", { name: "Mark Empty" })).toBeEnabled();
+
+    await user.click(within(emptyCard).getByRole("button", { name: "Mark Loaded" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/mobile-actions",
+        expect.objectContaining({
+          method: "POST",
+          body: expect.stringContaining("CHANGE_LOAD_STATUS"),
+        }),
+      );
+    });
+
+    confirmSpy.mockRestore();
+  });
+
+  it("does not attempt CHANGE_LOAD_STATUS for a reserved Compound trailer", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    tableData = {
+      ...buildBaseData(),
+      delivery_bookings: [
+        {
+          id: "booking-reserved",
+          trailer_id: "trailer-1",
+          driver_id: null,
+          delivery_date: "2026-08-01",
+          status: "scheduled",
+        },
+      ],
+      export_allocations: [
+        {
+          id: "export-reserved",
+          trailer_id: "trailer-2",
+          trailer_number: "FS1002",
+          customer: "Bravo Freight",
+          priority: "normal",
+          status: "allocated",
+          updated_at: "2026-08-01T09:00:00.000Z",
+        },
+      ],
+    };
+
+    render(<SupervisorMobileDashboard />);
+    const user = userEvent.setup();
+    const compoundButtons = await screen.findAllByRole("button", { name: "Compound" });
+    await user.click(compoundButtons[compoundButtons.length - 1]);
+
+    await user.click(within(getTrailerCard("FS1001")).getByRole("button", { name: "Mark Loaded" }));
+    await user.click(within(getTrailerCard("FS1002")).getByRole("button", { name: "Mark Empty" }));
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
   });
 });

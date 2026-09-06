@@ -81,6 +81,35 @@ const user = {
   user_metadata: { full_name: "Supervisor One" },
 } as never;
 
+const confirmedVesselOperation = {
+  id: "op-1",
+  vessel_name: "MV Caledonia",
+  status: "confirmed",
+  list_status: "confirmed",
+  final_locked_at: null,
+};
+
+const pendingArrivalTrailer = {
+  id: "vt-1",
+  vessel_operation_id: "op-1",
+  trailer_id: "trailer-1",
+  trailer_number: "FS1001",
+  arrival_status: "expected",
+  arrival_record_id: null,
+  discharged_at: null,
+  arrived_at: null,
+  arrival_confirmed_at: null,
+  status: "expected",
+  inspection_started_at: null,
+  inspection_completed_at: null,
+  expected_front_temperature: null,
+  expected_rear_temperature: null,
+  expected_temperature_unit: "C",
+  temperature_required: null,
+  has_damage: false,
+  has_temperature_alert: false,
+};
+
 describe("executeMobileAction", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -411,26 +440,8 @@ describe("executeMobileAction", () => {
   it("returns retryable failed result when discharge recording errors", async () => {
     markVesselTrailerDischargedMock.mockRejectedValueOnce(new Error("Temporary network error"));
     const supabase = createSupabaseMock({
-      vessel_operation_trailers: [
-        {
-          id: "vt-1",
-          vessel_operation_id: "op-1",
-          trailer_id: "trailer-1",
-          trailer_number: "FS1001",
-          arrival_status: "expected",
-          arrival_record_id: null,
-          discharged_at: null,
-          status: "expected",
-          inspection_started_at: null,
-          inspection_completed_at: null,
-          expected_front_temperature: null,
-          expected_rear_temperature: null,
-          expected_temperature_unit: "C",
-          temperature_required: null,
-          has_damage: false,
-          has_temperature_alert: false,
-        },
-      ],
+      vessel_operations: [confirmedVesselOperation],
+      vessel_operation_trailers: [pendingArrivalTrailer],
     });
 
     const result = await executeMobileAction(supabase, user, {
@@ -569,22 +580,12 @@ describe("executeMobileAction", () => {
 
   it("records discharge before reception and does not let reception replace discharge time", async () => {
     const supabase = createSupabaseMock({
+      vessel_operations: [confirmedVesselOperation],
       vessel_operation_trailers: [
         {
-          id: "vt-1",
-          vessel_operation_id: "op-1",
+          ...pendingArrivalTrailer,
           trailer_id: null,
-          trailer_number: "FS1001",
           arrival_status: "available_for_arrival",
-          arrival_record_id: null,
-          discharged_at: null,
-          arrived_at: null,
-          arrival_confirmed_at: null,
-          status: "expected",
-          inspection_started_at: null,
-          inspection_completed_at: null,
-          has_damage: false,
-          has_temperature_alert: false,
         },
       ],
       trailers: [],
@@ -611,5 +612,108 @@ describe("executeMobileAction", () => {
     expect(createTrailerActivityMock).not.toHaveBeenCalled();
     expect(result.message).toMatch(/discharged/i);
     expect(result.message).toMatch(/reception/i);
+  });
+
+  it("allows MARK_ARRIVED on a confirmed vessel list", async () => {
+    const supabase = createSupabaseMock({
+      vessel_operations: [confirmedVesselOperation],
+      vessel_operation_trailers: [pendingArrivalTrailer],
+    });
+
+    const result = await executeMobileAction(supabase, user, {
+      actionType: "MARK_ARRIVED",
+      payload: {
+        vesselTrailerId: "vt-1",
+        trailerNumber: "FS1001",
+      },
+    });
+
+    expect(result.status).toBe("success");
+    expect(markVesselTrailerDischargedMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects MARK_ARRIVED when the vessel list is expected/unconfirmed", async () => {
+    const supabase = createSupabaseMock({
+      vessel_operations: [{ ...confirmedVesselOperation, status: "draft", list_status: "draft" }],
+      vessel_operation_trailers: [pendingArrivalTrailer],
+    });
+
+    const result = await executeMobileAction(supabase, user, {
+      actionType: "MARK_ARRIVED",
+      payload: {
+        vesselTrailerId: "vt-1",
+        trailerNumber: "FS1001",
+      },
+    });
+
+    expect(result.status).toBe("conflict");
+    expect(result.ok).toBe(false);
+    expect(result.retryable).toBe(false);
+    expect(result.conflict?.code).toBe("list_not_confirmed");
+    expect(result.message).toBe("List must be confirmed before arrivals.");
+    expect(markVesselTrailerDischargedMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps discharged_at semantics when MARK_ARRIVED is already recorded", async () => {
+    const supabase = createSupabaseMock({
+      vessel_operations: [{ ...confirmedVesselOperation, list_status: "draft" }],
+      vessel_operation_trailers: [
+        {
+          ...pendingArrivalTrailer,
+          arrival_status: "arrived",
+          arrival_record_id: "trailer-1",
+          discharged_at: "2026-08-21T10:00:00.000Z",
+          arrived_at: "2026-08-21T10:15:00.000Z",
+          arrival_confirmed_at: "2026-08-21T10:15:00.000Z",
+        },
+      ],
+    });
+
+    const result = await executeMobileAction(supabase, user, {
+      actionType: "MARK_ARRIVED",
+      payload: {
+        vesselTrailerId: "vt-1",
+        trailerNumber: "FS1001",
+      },
+    });
+
+    expect(result.status).toBe("success");
+    expect(markVesselTrailerDischargedMock).not.toHaveBeenCalled();
+    expect(result.updatedVesselTrailer?.dischargedAt).toBe("2026-08-21T10:00:00.000Z");
+  });
+
+  it("keeps CHANGE_LOAD_STATUS backend rejection for reserved/controlled trailers", async () => {
+    const supabase = createSupabaseMock(
+      {
+        trailers: [
+          {
+            id: "trailer-1",
+            trailer_number: "FS1001",
+            load_status: "Empty",
+            compound_position: "P10",
+            operational_status: "In Compound",
+            departure_date: null,
+            is_local: false,
+          },
+        ],
+      },
+      {
+        error: { message: "Load status is currently controlled by Delivery." },
+      },
+    );
+
+    const result = await executeMobileAction(supabase, user, {
+      actionType: "CHANGE_LOAD_STATUS",
+      payload: {
+        trailerId: "trailer-1",
+        trailerNumber: "FS1001",
+        nextLoadStatus: "Loaded",
+        expectedCurrentLoadStatus: "Empty",
+      },
+    });
+
+    expect(result.status).toBe("conflict");
+    expect(result.conflict?.code).toBe("load_status_blocked");
+    expect(result.message).toContain("controlled by Delivery");
   });
 });

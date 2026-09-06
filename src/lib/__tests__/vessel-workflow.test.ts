@@ -9,10 +9,12 @@ import {
   getCompletionReadiness,
   getPlanningReadiness,
   getVesselArrivalWorkflowState,
+  isVesselListConfirmed,
   resolveVesselReceptionLoadStatus,
   resolveVesselReceptionOwnership,
   sortVesselOperationTrailersForArrivals,
   validateTrailerPlanning,
+  VESSEL_LIST_MUST_BE_CONFIRMED_BEFORE_ARRIVALS_MESSAGE,
   type VesselOperationRecord,
   type VesselOperationTrailerRecord,
 } from "@/lib/vessel-operations";
@@ -365,5 +367,14 @@ describe("planning ownership controls", () => {
     expect(inspectionList.map((row) => row.id)).toEqual(["received"]);
     expect(completed.map((row) => row.id)).toEqual(["inspected"]);
     expect(new Set([...pendingList, ...receptionList, ...inspectionList, ...completed]).size).toBe(4);
+  });
+
+  it("uses the same confirmed-list definition as desktop Arrivals", () => {
+    expect(isVesselListConfirmed("confirmed")).toBe(true);
+    expect(isVesselListConfirmed("draft")).toBe(false);
+    expect(isVesselListConfirmed("reopened")).toBe(false);
+    expect(isVesselListConfirmed(null)).toBe(false);
+    expect(isVesselListConfirmed(undefined)).toBe(false);
+    expect(VESSEL_LIST_MUST_BE_CONFIRMED_BEFORE_ARRIVALS_MESSAGE).toBe("List must be confirmed before arrivals.");
   });
 });

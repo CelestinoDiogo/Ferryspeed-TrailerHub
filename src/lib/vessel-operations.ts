@@ -486,6 +486,12 @@ export const compareTrailerNumber = (left?: string | null, right?: string | null
   });
 };
 
+export const VESSEL_LIST_MUST_BE_CONFIRMED_BEFORE_ARRIVALS_MESSAGE =
+  "List must be confirmed before arrivals.";
+
+export const isVesselListConfirmed = (listStatus?: string | null) =>
+  (listStatus ?? "draft") === "confirmed";
+
 export const isPendingVesselArrivalStatus = (arrivalStatus?: string | null) => {
   const normalized = normalizeTrimmed(arrivalStatus).toLowerCase();
   return normalized === "expected" || normalized === "available_for_arrival";

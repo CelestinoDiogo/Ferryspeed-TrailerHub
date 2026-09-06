@@ -7,6 +7,7 @@ import {
   isTrailerEligibleForCompoundDeparture,
   isTrailerEligibleForNewDeliveryJob,
   isTrailerEligibleForNewExportJob,
+  isTrailerReservedByActiveJob,
   TRAILER_ACTIVE_EXPORT_ALLOCATION_CODE,
   TrailerJobConflictError,
   withTrailerJobCommitments,
@@ -107,6 +108,12 @@ describe("canonical trailer job eligibility", () => {
       hasActiveDelivery: false,
       activeExportStatus: "completed",
     })).toBeNull();
+    expect(isTrailerReservedByActiveJob({ hasActiveDelivery: true })).toBe(true);
+    expect(isTrailerReservedByActiveJob({ activeExportStatus: "allocated" })).toBe(true);
+    expect(isTrailerReservedByActiveJob({
+      hasActiveDelivery: false,
+      activeExportStatus: "completed",
+    })).toBe(false);
   });
 
   it("collects reserved trailer ids from active export rows only", () => {

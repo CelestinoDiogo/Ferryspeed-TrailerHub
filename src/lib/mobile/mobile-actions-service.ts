@@ -2,11 +2,13 @@ import type { SupabaseClient, User } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import {
   buildVesselSupabaseErrorMessage,
+  isVesselListConfirmed,
   normalizeCompoundPosition,
   normalizeExpectedTemperatureUnit,
   normalizeTrailerNumber,
   resolveExpectedFrontTemperature,
   resolveExpectedRearTemperature,
+  VESSEL_LIST_MUST_BE_CONFIRMED_BEFORE_ARRIVALS_MESSAGE,
   type SupabaseErrorLike,
   type VesselOperationTrailerRecord,
 } from "@/lib/vessel-operations";
@@ -703,6 +705,22 @@ const runMarkArrived = async (
       retryable: false,
       updatedVesselTrailer: asVesselTrailerState(trailer),
     };
+  }
+
+  const operation = await getVesselOperationForTrailer(supabase, trailer);
+  if (!operation) {
+    return buildConflict({
+      code: "operation_missing",
+      message: "Vessel operation was not found.",
+    });
+  }
+
+  if (!isVesselListConfirmed(operation.list_status)) {
+    return buildConflict({
+      code: "list_not_confirmed",
+      message: VESSEL_LIST_MUST_BE_CONFIRMED_BEFORE_ARRIVALS_MESSAGE,
+      serverState: { listStatus: operation.list_status ?? "draft" },
+    });
   }
 
   try {

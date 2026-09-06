@@ -8,6 +8,7 @@ import { PermissionGuard } from "@/components/auth/permission-guard";
 import { StockCheckMobileCard } from "@/components/stock-check/stock-check-mobile-card";
 import { MobileInspectionPanel, type MobileInspectionProgress, type MobileInspectionTrailer } from "@/components/mobile/mobile-inspection-panel";
 import { canAccessModule, canPerformAction } from "@/lib/auth/permissions";
+import { canRoleAccessMasterMobile } from "@/lib/auth/app-entry-path";
 import { oppositePhysicalLoadStatus } from "@/lib/operations/trailer-operational-corrections";
 import { toRoleLabel, type RoleKey } from "@/lib/auth/roles";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
@@ -40,7 +41,9 @@ import {
   getActiveExportCustomerByTrailerId,
   getActiveExportStatusByTrailerId,
   getTrailerJobReservationLabel,
+  isTrailerReservedByActiveJob,
   withTrailerJobCommitments,
+  type TrailerJobCommitmentFields,
 } from "@/lib/trailer-job-eligibility";
 import { saveVesselInspectionPhoto } from "@/lib/vessel-inspection-photos";
 import {
@@ -57,8 +60,10 @@ import {
   compareTrailerNumber,
   isArrivedVesselArrivalStatus,
   isPendingVesselArrivalStatus,
+  isVesselListConfirmed,
   isVesselQueueInspectionPending,
   isVesselQueuePendingDischarge,
+  VESSEL_LIST_MUST_BE_CONFIRMED_BEFORE_ARRIVALS_MESSAGE,
 } from "@/lib/vessel-operations";
 import {
   buildQuayTrailerVoiceSummary,
@@ -284,7 +289,7 @@ export function SupervisorMobileDashboard() {
   const mobileRoleKey = roleKey as RoleKey | null;
   const roleLabel = toRoleLabel(mobileRoleKey);
   const userLabel = fullName ?? email ?? "Authenticated User";
-  const isSupervisorMobileRole = mobileRoleKey === "supervisor" || mobileRoleKey === "administrator";
+  const isSupervisorMobileRole = canRoleAccessMasterMobile(mobileRoleKey);
 
   const canArrive = mobileRoleKey ? canPerformAction(mobileRoleKey, "arrivals", "create") : false;
   const canInspect = mobileRoleKey ? canPerformAction(mobileRoleKey, "vessel_operations", "edit") : false;
@@ -547,6 +552,11 @@ export function SupervisorMobileDashboard() {
   );
 
   const selectedVessel = activeVessels.find((row) => row.id === selectedVesselId) ?? activeVessels[0] ?? null;
+  const isSelectedVesselListConfirmed = isVesselListConfirmed(selectedVessel?.list_status);
+
+  const listStatusByOperationId = useMemo(() => {
+    return new Map(vesselOperations.map((operation) => [operation.id, operation.list_status ?? "draft"]));
+  }, [vesselOperations]);
 
   const selectedVesselRows = useMemo(() => {
     if (!selectedVessel) {
@@ -708,41 +718,30 @@ export function SupervisorMobileDashboard() {
     }, {});
   }, [trailers]);
 
+  const toQuayVoiceTrailerRecord = useCallback((row: VesselTrailerRow): QuayVoiceTrailerRecord => ({
+    id: row.id,
+    vesselOperationId: row.vessel_operation_id,
+    trailerNumber: row.trailer_number ?? "",
+    customer: row.customer ?? null,
+    arrivalStatus: row.arrival_status ?? null,
+    listStatus: listStatusByOperationId.get(row.vessel_operation_id) ?? "draft",
+    priorityLevel: row.priority_level ?? null,
+    temperatureRequired: row.temperature_required ?? null,
+    expectedFrontTemperature: row.expected_front_temperature,
+    expectedRearTemperature: row.expected_rear_temperature,
+    expectedTemperatureUnit: row.expected_temperature_unit,
+    inspectionCompletedAt: row.inspection_completed_at,
+    hasTemperatureAlert: row.has_temperature_alert,
+    hasDamage: row.has_damage,
+  }), [listStatusByOperationId]);
+
   const allVesselRowsForVoice = useMemo<QuayVoiceTrailerRecord[]>(() => {
-    return vesselTrailers.map((row) => ({
-      id: row.id,
-      vesselOperationId: row.vessel_operation_id,
-      trailerNumber: row.trailer_number ?? "",
-      customer: row.customer ?? null,
-      arrivalStatus: row.arrival_status ?? null,
-      priorityLevel: row.priority_level ?? null,
-      temperatureRequired: row.temperature_required ?? null,
-      expectedFrontTemperature: row.expected_front_temperature,
-      expectedRearTemperature: row.expected_rear_temperature,
-      expectedTemperatureUnit: row.expected_temperature_unit,
-      inspectionCompletedAt: row.inspection_completed_at,
-      hasTemperatureAlert: row.has_temperature_alert,
-      hasDamage: row.has_damage,
-    }));
-  }, [vesselTrailers]);
+    return vesselTrailers.map((row) => toQuayVoiceTrailerRecord(row));
+  }, [toQuayVoiceTrailerRecord, vesselTrailers]);
 
   const selectedVesselRowsForVoice = useMemo<QuayVoiceTrailerRecord[]>(() => {
-    return selectedVesselRows.map((row) => ({
-      id: row.id,
-      vesselOperationId: row.vessel_operation_id,
-      trailerNumber: row.trailer_number ?? "",
-      customer: row.customer ?? null,
-      arrivalStatus: row.arrival_status ?? null,
-      priorityLevel: row.priority_level ?? null,
-      temperatureRequired: row.temperature_required ?? null,
-      expectedFrontTemperature: row.expected_front_temperature,
-      expectedRearTemperature: row.expected_rear_temperature,
-      expectedTemperatureUnit: row.expected_temperature_unit,
-      inspectionCompletedAt: row.inspection_completed_at,
-      hasTemperatureAlert: row.has_temperature_alert,
-      hasDamage: row.has_damage,
-    }));
-  }, [selectedVesselRows]);
+    return selectedVesselRows.map((row) => toQuayVoiceTrailerRecord(row));
+  }, [selectedVesselRows, toQuayVoiceTrailerRecord]);
 
   const startAction = useCallback((actionType: string, trailerRowId: string) => {
     const key = `${actionType}:${trailerRowId}`;
@@ -875,6 +874,11 @@ export function SupervisorMobileDashboard() {
       return false;
     }
 
+    if (!isVesselListConfirmed(listStatusByOperationId.get(row.vessel_operation_id))) {
+      setError(VESSEL_LIST_MUST_BE_CONFIRMED_BEFORE_ARRIVALS_MESSAGE);
+      return false;
+    }
+
     return executeMobileAction({
       actionType: "MARK_ARRIVED",
       trailerRowId: row.id,
@@ -886,11 +890,11 @@ export function SupervisorMobileDashboard() {
       fallbackError: "Unable to record discharge.",
       successMessage: "Trailer discharged. Confirm reception on desktop to place it.",
     });
-  }, [executeMobileAction, hasAction]);
+  }, [executeMobileAction, hasAction, listStatusByOperationId]);
 
-  const changeLoadStatus = useCallback(async (row: TrailerRow) => {
+  const changeLoadStatus = useCallback(async (row: TrailerRow & TrailerJobCommitmentFields) => {
     const nextLoadStatus = oppositePhysicalLoadStatus(row.load_status);
-    if (!nextLoadStatus || hasAction("CHANGE_LOAD_STATUS", row.id)) {
+    if (!nextLoadStatus || hasAction("CHANGE_LOAD_STATUS", row.id) || isTrailerReservedByActiveJob(row)) {
       return false;
     }
 
@@ -1661,6 +1665,12 @@ export function SupervisorMobileDashboard() {
                     ))}
                   </div>
 
+                  {!isSelectedVesselListConfirmed ? (
+                    <div className="mt-2 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      Vessel list is not confirmed. Confirm the list on the Vessel Operation page before trailers can be marked Arrived.
+                    </div>
+                  ) : null}
+
                   <div className="mt-2 grid grid-cols-5 gap-1.5 text-center">
                     <CountChip label="Total" value={vesselQuickCounts.total} />
                     <CountChip label="Arrived" value={vesselQuickCounts.arrived} />
@@ -1693,7 +1703,7 @@ export function SupervisorMobileDashboard() {
                     {filteredVesselRows.map((row) => {
                       const pendingArrivedAction = hasAction("MARK_ARRIVED", row.id);
                       const pendingAnyAction = hasAnyActionForTrailer(row.id);
-                      const canMarkArrived = canArrive && isPendingArrivalState(row.arrival_status);
+                      const canMarkArrived = canArrive && isSelectedVesselListConfirmed && isPendingArrivalState(row.arrival_status);
                       const canOpenInspection = canInspect && (isArrivedState(row.arrival_status) || row.inspection_started_at !== null || row.inspection_completed_at !== null);
                       const tempRequired = isTemperatureRequired(row);
                       const tempStatus = !tempRequired
@@ -1773,6 +1783,8 @@ export function SupervisorMobileDashboard() {
                     {compoundRows.length === 0 ? <p className="text-sm text-slate-500">No compound trailers match this filter.</p> : null}
                     {compoundRows.map((row) => {
                       const reservationLabel = getTrailerJobReservationLabel(row);
+                      const reservedByActiveJob = isTrailerReservedByActiveJob(row);
+                      const nextLoadStatus = oppositePhysicalLoadStatus(row.load_status);
                       const loaded = isTrailerLoadStatusLoaded(row.load_status);
                       const criticalLabel = getCompoundSafetyCriticalLabel(row.operational_status);
                       const loadedHighlight = shouldApplyCompoundLoadedHighlight({
@@ -1819,17 +1831,22 @@ export function SupervisorMobileDashboard() {
                           onClick={() => {
                             void changeLoadStatus(row);
                           }}
-                          disabled={!canCorrectLoadStatus || !oppositePhysicalLoadStatus(row.load_status) || hasAction("CHANGE_LOAD_STATUS", row.id)}
+                          disabled={!canCorrectLoadStatus || !nextLoadStatus || reservedByActiveJob || hasAction("CHANGE_LOAD_STATUS", row.id)}
                           className="mt-3 inline-flex w-full items-center justify-center rounded-xl bg-slate-950 px-3 py-2 text-xs font-semibold text-white disabled:bg-slate-400"
                         >
                           {hasAction("CHANGE_LOAD_STATUS", row.id)
                             ? "Updating..."
-                            : oppositePhysicalLoadStatus(row.load_status) === "Loaded"
+                            : nextLoadStatus === "Loaded"
                               ? "Mark Loaded"
-                              : oppositePhysicalLoadStatus(row.load_status) === "Empty"
+                              : nextLoadStatus === "Empty"
                                 ? "Mark Empty"
                                 : "Change Load Status"}
                         </button>
+                        {reservedByActiveJob ? (
+                          <p className="mt-2 text-xs text-slate-500">
+                            Load status correction unavailable. {reservationLabel}.
+                          </p>
+                        ) : null}
                       </article>
                       );
                     })}

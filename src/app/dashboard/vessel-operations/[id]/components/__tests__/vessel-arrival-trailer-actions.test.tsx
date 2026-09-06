@@ -143,4 +143,13 @@ describe("VesselArrivalTrailerActions", () => {
     expect(desktopList).toContain("/boat-check/${trailer.id}?returnTo=");
     expect(desktopList).toContain("/boat-check/${panelTrailer.id}?returnTo=");
   });
+
+  it("keeps desktop Arrivals gated on confirmed list_status without changing discharge semantics", () => {
+    expect(arrivalsPage).toContain('(operation.list_status ?? "draft") !== "confirmed"');
+    expect(arrivalsPage).toContain('(operation.list_status ?? "draft") === "confirmed"');
+    expect(arrivalsPage).toContain("List must be confirmed before arrivals.");
+    expect(arrivalsPage).toContain("markVesselTrailerDischarged");
+    expect(arrivalsPage).toContain("discharged_at: dischargedAt");
+    expect(arrivalsPage).not.toContain("isVesselListConfirmed");
+  });
 });

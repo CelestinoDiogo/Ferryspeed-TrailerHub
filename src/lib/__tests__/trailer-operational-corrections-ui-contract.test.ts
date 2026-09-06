@@ -37,6 +37,7 @@ describe("trailer operational correction UI contracts", () => {
     const service = read("src/lib/mobile/mobile-actions-service.ts");
     expect(dashboard).toContain("CHANGE_LOAD_STATUS");
     expect(dashboard).toContain("Mark Loaded");
+    expect(dashboard).toContain("isTrailerReservedByActiveJob");
     expect(dashboard).not.toContain("Change to Local");
     expect(dashboard).not.toContain("convertTrailerToLocal");
     expect(service).toContain("correctTrailerLoadStatus");

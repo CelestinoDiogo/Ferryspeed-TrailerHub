@@ -1,3 +1,8 @@
+import {
+  isPendingVesselArrivalStatus,
+  isVesselListConfirmed,
+  VESSEL_LIST_MUST_BE_CONFIRMED_BEFORE_ARRIVALS_MESSAGE,
+} from "@/lib/vessel-operations";
 import { normalizeTrailerNumber, normalizeVoiceText } from "@/lib/voice/normalizer";
 
 export type QuayVoiceIntent = "lookup" | "mark_arrived" | "unknown";
@@ -19,6 +24,7 @@ export type QuayVoiceTrailerRecord = {
   trailerNumber: string;
   customer: string | null;
   arrivalStatus: string | null;
+  listStatus: string | null;
   priorityLevel: string | null;
   temperatureRequired: string | null;
   expectedFrontTemperature: number | null;
@@ -235,8 +241,7 @@ export const parseQuayVoiceCommand = (recognizedText: string): QuayVoiceParsedCo
 const normalizeArrivalState = (value?: string | null) => value?.trim().toLowerCase() ?? "";
 
 const isEligibleForArrived = (trailer: QuayVoiceTrailerRecord) => {
-  const state = normalizeArrivalState(trailer.arrivalStatus);
-  return state === "expected" || state === "available_for_arrival";
+  return isVesselListConfirmed(trailer.listStatus) && isPendingVesselArrivalStatus(trailer.arrivalStatus);
 };
 
 const normalizePriorityLabel = (value?: string | null) => {
@@ -452,6 +457,21 @@ export const executeQuayVoiceCommand = async (input: {
 
   if (!input.canMarkArrived) {
     const message = "You do not have permission to mark arrivals.";
+    return {
+      status: "error",
+      recognizedText: parsed.recognizedText,
+      trailerNumber: normalizedTrailerNumber,
+      responseText: message,
+      speakText: message,
+      details: null,
+      actionExecuted: false,
+    };
+  }
+
+  if (!isVesselListConfirmed(trailer.listStatus)) {
+    const message = language === "pt-PT"
+      ? `${trailer.trailerNumber} não pode ser marcada como chegada. A lista da embarcação não está confirmada.`
+      : `${trailer.trailerNumber} cannot be marked arrived. ${VESSEL_LIST_MUST_BE_CONFIRMED_BEFORE_ARRIVALS_MESSAGE}`;
     return {
       status: "error",
       recognizedText: parsed.recognizedText,

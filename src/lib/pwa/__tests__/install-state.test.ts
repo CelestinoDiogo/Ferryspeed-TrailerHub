@@ -47,7 +47,21 @@ describe("install-state", () => {
   it("resolves post-login route with returnTo guard, role fallback, and standalone home", () => {
     expect(resolvePostLoginPath({ returnTo: "/dashboard/mobile?tab=more", standalone: false })).toBe("/dashboard/mobile?tab=more");
     expect(resolvePostLoginPath({ returnTo: "https://example.com/phish", standalone: false })).toBe("/dashboard");
-    expect(resolvePostLoginPath({ returnTo: "", standalone: true })).toBe("/dashboard/mobile");
+    expect(resolvePostLoginPath({ returnTo: "", standalone: true })).toBe("/dashboard");
+    expect(
+      resolvePostLoginPath({
+        returnTo: "",
+        standalone: true,
+        roleKey: "supervisor",
+      }),
+    ).toBe("/dashboard/mobile");
+    expect(
+      resolvePostLoginPath({
+        returnTo: null,
+        standalone: true,
+        roleKey: "operator",
+      }),
+    ).toBe("/dashboard");
     expect(
       resolvePostLoginPath({
         returnTo: "/dashboard/mobile",

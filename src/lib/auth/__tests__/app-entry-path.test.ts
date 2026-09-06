@@ -4,6 +4,7 @@ import {
   DESKTOP_HOME_PATH,
   DRIVER_HOME_PATH,
   MASTER_MOBILE_PATH,
+  canRoleAccessMasterMobile,
   canRoleAccessPath,
   resolveRoleAwareEntryPath,
   resolveRoleHomePath,
@@ -141,12 +142,66 @@ describe("role-aware app entry path", () => {
     ).toBe(DESKTOP_HOME_PATH);
   });
 
-  it("does not weaken Driver Mobile authorization", () => {
+  it("does not weaken Driver Mobile authorization and keeps Master Mobile supervisor/admin only", () => {
     expect(canAccessModule("driver", "driver_mobile")).toBe(true);
     expect(canAccessModule("driver", "dashboard")).toBe(false);
     expect(canRoleAccessPath("driver", MASTER_MOBILE_PATH)).toBe(false);
     expect(canRoleAccessPath("driver", DRIVER_HOME_PATH)).toBe(true);
     expect(canRoleAccessPath("supervisor", MASTER_MOBILE_PATH)).toBe(true);
     expect(canRoleAccessPath("supervisor", DRIVER_HOME_PATH)).toBe(true);
+    expect(canRoleAccessPath("administrator", MASTER_MOBILE_PATH)).toBe(true);
+    expect(canRoleAccessPath("operator", MASTER_MOBILE_PATH)).toBe(false);
+    expect(canRoleAccessPath("operator", DESKTOP_HOME_PATH)).toBe(true);
+    expect(canAccessModule("operator", "dashboard")).toBe(true);
+    expect(canRoleAccessMasterMobile("operator")).toBe(false);
+    expect(canRoleAccessMasterMobile("supervisor")).toBe(true);
+    expect(canRoleAccessMasterMobile("administrator")).toBe(true);
+    expect(canRoleAccessMasterMobile("driver")).toBe(false);
+  });
+
+  it("sends a standalone PWA operator to desktop dashboard instead of Access Denied Master Mobile", () => {
+    expect(
+      resolveRoleHomePath({
+        roleKey: "operator",
+        isActive: true,
+        standalone: true,
+      }),
+    ).toBe(DESKTOP_HOME_PATH);
+
+    expect(
+      resolveRoleAwareEntryPath({
+        roleKey: "operator",
+        isActive: true,
+        returnTo: null,
+        standalone: true,
+      }),
+    ).toBe(DESKTOP_HOME_PATH);
+
+    expect(
+      resolveRoleAwareEntryPath({
+        roleKey: "operator",
+        isActive: true,
+        returnTo: MASTER_MOBILE_PATH,
+        standalone: true,
+      }),
+    ).toBe(DESKTOP_HOME_PATH);
+  });
+
+  it("keeps standalone administrator and supervisor on Master Mobile", () => {
+    expect(
+      resolveRoleHomePath({
+        roleKey: "administrator",
+        isActive: true,
+        standalone: true,
+      }),
+    ).toBe(MASTER_MOBILE_PATH);
+
+    expect(
+      resolveRoleHomePath({
+        roleKey: "supervisor",
+        isActive: true,
+        standalone: true,
+      }),
+    ).toBe(MASTER_MOBILE_PATH);
   });
 });

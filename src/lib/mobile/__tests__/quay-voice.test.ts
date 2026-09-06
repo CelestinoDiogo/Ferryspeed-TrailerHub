@@ -15,6 +15,7 @@ const makeRow = (overrides: Partial<QuayVoiceTrailerRecord> = {}): QuayVoiceTrai
   trailerNumber: overrides.trailerNumber ?? "PFC12",
   customer: overrides.customer !== undefined ? overrides.customer : "Client One",
   arrivalStatus: overrides.arrivalStatus !== undefined ? overrides.arrivalStatus : "expected",
+  listStatus: overrides.listStatus !== undefined ? overrides.listStatus : "confirmed",
   priorityLevel: overrides.priorityLevel !== undefined ? overrides.priorityLevel : null,
   temperatureRequired: overrides.temperatureRequired !== undefined ? overrides.temperatureRequired : null,
   expectedFrontTemperature: overrides.expectedFrontTemperature !== undefined ? overrides.expectedFrontTemperature : null,
@@ -186,5 +187,57 @@ describe("quay voice arrived action", () => {
     expect(onMarkArrived).not.toHaveBeenCalled();
     expect(result.status).toBe("error");
     expect(result.responseText).toContain("not eligible");
+  });
+
+  it("rejects arrived when the vessel list is not confirmed", async () => {
+    const target = makeRow({
+      id: "vt-1",
+      trailerNumber: "PFC12",
+      arrivalStatus: "expected",
+      listStatus: "draft",
+    });
+    const onMarkArrived = vi.fn().mockResolvedValue(true);
+
+    const result = await executeQuayVoiceCommand({
+      recognizedText: "Mark PFC 12 arrived",
+      selectedVesselId: "op-1",
+      selectedVesselRows: [target],
+      allRows: [target],
+      trailerMetaByNumber: { PFC12: makeMeta() },
+      canMarkArrived: true,
+      isTrailerBusy: () => false,
+      onMarkArrived,
+    });
+
+    expect(onMarkArrived).not.toHaveBeenCalled();
+    expect(result.status).toBe("error");
+    expect(result.actionExecuted).toBe(false);
+    expect(result.responseText).toContain("List must be confirmed before arrivals.");
+  });
+
+  it("preserves arrived on a confirmed list", async () => {
+    const target = makeRow({
+      id: "vt-1",
+      trailerNumber: "PFC12",
+      arrivalStatus: "available_for_arrival",
+      listStatus: "confirmed",
+    });
+    const onMarkArrived = vi.fn().mockResolvedValue(true);
+
+    const result = await executeQuayVoiceCommand({
+      recognizedText: "Mark PFC 12 arrived",
+      selectedVesselId: "op-1",
+      selectedVesselRows: [target],
+      allRows: [target],
+      trailerMetaByNumber: { PFC12: makeMeta() },
+      canMarkArrived: true,
+      isTrailerBusy: () => false,
+      onMarkArrived,
+    });
+
+    expect(onMarkArrived).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe("success");
+    expect(result.actionExecuted).toBe(true);
+    expect(result.responseText).toContain("marked arrived");
   });
 });

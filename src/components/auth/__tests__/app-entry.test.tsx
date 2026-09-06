@@ -110,4 +110,28 @@ describe("AppEntry", () => {
 
     expect(replaceMock).not.toHaveBeenCalledWith("/dashboard/driver");
   });
+
+  it("routes a signed-in operator from the PWA start URL to desktop dashboard", async () => {
+    getSessionMock.mockResolvedValue({
+      data: {
+        session: {
+          access_token: "token",
+          user: { id: "operator-user" },
+        },
+      },
+      error: null,
+    });
+    maybeSingleMock.mockResolvedValue({
+      data: { role_key: "operator", is_active: true },
+      error: null,
+    });
+
+    render(<AppEntry />);
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/dashboard");
+    });
+
+    expect(replaceMock).not.toHaveBeenCalledWith("/dashboard/mobile");
+  });
 });

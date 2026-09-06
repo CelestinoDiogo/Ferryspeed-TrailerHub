@@ -155,6 +155,10 @@ export function isTrailerEligibleForCompoundDeparture(commitment: TrailerJobComm
   return commitment.hasActiveDelivery !== true;
 }
 
+export function isTrailerReservedByActiveJob(commitment: TrailerJobCommitmentFields = {}) {
+  return commitment.hasActiveDelivery === true || hasActiveExportReservation(commitment.activeExportStatus);
+}
+
 export function getTrailerJobReservationLabel(commitment: TrailerJobCommitmentFields = {}) {
   const reservedForDelivery = commitment.hasActiveDelivery === true;
   const reservedForExport = hasActiveExportReservation(commitment.activeExportStatus);

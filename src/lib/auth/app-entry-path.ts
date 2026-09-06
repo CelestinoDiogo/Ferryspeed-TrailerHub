@@ -6,6 +6,8 @@ export const DRIVER_HOME_PATH = "/dashboard/driver";
 export const MASTER_MOBILE_PATH = "/dashboard/mobile";
 export const DESKTOP_HOME_PATH = "/dashboard";
 
+const MASTER_MOBILE_ROLE_KEYS: readonly RoleKey[] = ["administrator", "supervisor"];
+
 const toRoleKey = (value: string | null | undefined): RoleKey | null => {
   if (typeof value !== "string") {
     return null;
@@ -40,8 +42,16 @@ export const isDriverMobilePath = (pathname: string) => {
   return pathname === DRIVER_HOME_PATH || pathname.startsWith(`${DRIVER_HOME_PATH}/`);
 };
 
+export const isMasterMobilePath = (pathname: string) => {
+  return pathname === MASTER_MOBILE_PATH || pathname.startsWith(`${MASTER_MOBILE_PATH}/`);
+};
+
 export const isDashboardPath = (pathname: string) => {
   return pathname === DESKTOP_HOME_PATH || pathname.startsWith(`${DESKTOP_HOME_PATH}/`);
+};
+
+export const canRoleAccessMasterMobile = (roleKey: RoleKey | null | undefined) => {
+  return Boolean(roleKey && MASTER_MOBILE_ROLE_KEYS.includes(roleKey));
 };
 
 export const resolveRoleHomePath = (input: {
@@ -54,7 +64,11 @@ export const resolveRoleHomePath = (input: {
     return DRIVER_HOME_PATH;
   }
 
-  return input.standalone ? MASTER_MOBILE_PATH : DESKTOP_HOME_PATH;
+  if (input.standalone && canRoleAccessMasterMobile(roleKey)) {
+    return MASTER_MOBILE_PATH;
+  }
+
+  return DESKTOP_HOME_PATH;
 };
 
 export const canRoleAccessPath = (roleKey: string | null | undefined, path: string) => {
@@ -70,6 +84,10 @@ export const canRoleAccessPath = (roleKey: string | null | undefined, path: stri
 
   if (isDriverMobilePath(pathname)) {
     return canAccessModule(parsedRole, "driver_mobile");
+  }
+
+  if (isMasterMobilePath(pathname)) {
+    return canRoleAccessMasterMobile(parsedRole);
   }
 
   if (isDashboardPath(pathname)) {
