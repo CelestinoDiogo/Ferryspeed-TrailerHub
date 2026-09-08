@@ -12,7 +12,8 @@ import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
 import { supabase } from "@/lib/supabase";
 import {
-  computeVesselOperationSummary,
+  buildVesselOperationListItems,
+  fetchAllVesselPagedRows,
   formatVesselDateTime,
   getLocalDateInputValue,
   getVesselOperationFilterLabel,
@@ -21,22 +22,14 @@ import {
   isVesselOperationScheduledOnLocalDate,
   logVesselSupabaseError,
   toLocalDateKey,
+  type VesselOperationListItem,
   type VesselOperationRecord,
   type VesselOperationTrailerRecord,
   VESSEL_OPERATION_FILTERS,
 } from "@/lib/vessel-operations";
 
-type VesselOperationView = VesselOperationRecord & {
-  summary: ReturnType<typeof computeVesselOperationSummary>;
-  trailerCount: number;
-  damageCount: number;
-  temperatureCount: number;
-  priorityPending: number;
-  inspectionPending: number;
-};
-
 const filterOperations = (
-  items: VesselOperationView[],
+  items: VesselOperationListItem[],
   filter: (typeof VESSEL_OPERATION_FILTERS)[number],
 ) => {
   const todayKey = getLocalDateInputValue();
@@ -84,7 +77,7 @@ const isVesselOperationFilter = (value: string | null): value is (typeof VESSEL_
 function VesselOperationsPageContent() {
   const searchParams = useSearchParams();
   const urlFilter = searchParams.get("filter");
-  const [operations, setOperations] = useState<VesselOperationView[]>([]);
+  const [operations, setOperations] = useState<VesselOperationListItem[]>([]);
   const [activeFilter, setActiveFilter] = useState<(typeof VESSEL_OPERATION_FILTERS)[number]>(
     isVesselOperationFilter(urlFilter) ? urlFilter : "all",
   );
@@ -100,53 +93,37 @@ function VesselOperationsPageContent() {
     setError(null);
 
     try {
-      const [operationsResult, trailersResult] = await Promise.all([
-        supabase
-          .from("vessel_operations")
-          .select("id, vessel_name, sailing_reference, origin_port, expected_arrival_at, actual_arrival_at, status, notes, created_at, updated_at")
-          .order("expected_arrival_at", { ascending: true, nullsFirst: false }),
-        supabase
-          .from("vessel_operation_trailers")
-          .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, load_description, priority_level, priority_reason, planned_destination, planning_notes, status, arrived_at, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
-          .order("created_at", { ascending: true }),
-      ]);
+      const operationsResult = await supabase
+        .from("vessel_operations")
+        .select("id, vessel_name, sailing_reference, origin_port, expected_arrival_at, actual_arrival_at, status, notes, created_at, updated_at")
+        .order("expected_arrival_at", { ascending: true, nullsFirst: false });
 
       if (operationsResult.error) {
         logVesselSupabaseError("Vessel operations query failed", operationsResult.error);
         throw operationsResult.error;
       }
-      if (trailersResult.error) {
-        logVesselSupabaseError("Vessel operation trailers query failed", trailersResult.error);
-        throw trailersResult.error;
-      }
 
-      const trailerRows = (trailersResult.data ?? []) as VesselOperationTrailerRecord[];
+      const trailerRows = await fetchAllVesselPagedRows(async (from, to) => {
+        const trailersResult = await supabase
+          .from("vessel_operation_trailers")
+          .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, load_description, priority_level, priority_reason, planned_destination, planning_notes, status, arrived_at, arrival_status, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to);
 
-      const trailerByOperation = new Map<string, VesselOperationTrailerRecord[]>();
-      trailerRows.forEach((row) => {
-        const collection = trailerByOperation.get(row.vessel_operation_id) ?? [];
-        collection.push(row);
-        trailerByOperation.set(row.vessel_operation_id, collection);
+        if (trailersResult.error) {
+          logVesselSupabaseError("Vessel operation trailers query failed", trailersResult.error);
+        }
+
+        return trailersResult;
       });
 
-      const nextOperations = ((operationsResult.data ?? []) as VesselOperationRecord[]).map((operation) => {
-        const operationTrailers = trailerByOperation.get(operation.id) ?? [];
-        const summary = computeVesselOperationSummary(operationTrailers);
-        const damageCount = operationTrailers.filter((trailer) => trailer.has_damage).length;
-        const temperatureCount = operationTrailers.filter((trailer) => trailer.has_temperature_alert).length;
-
-        return {
-          ...operation,
-          summary,
-          trailerCount: operationTrailers.length,
-          damageCount,
-          temperatureCount,
-          priorityPending: summary.priorityRemaining,
-          inspectionPending: summary.pendingInspection,
-        } satisfies VesselOperationView;
-      });
-
-      setOperations(nextOperations);
+      setOperations(
+        buildVesselOperationListItems(
+          (operationsResult.data ?? []) as VesselOperationRecord[],
+          trailerRows as VesselOperationTrailerRecord[],
+        ),
+      );
     } catch (loadErr) {
       console.error("Unable to load vessel operations:", loadErr);
       setError("Unable to load vessel operations.");

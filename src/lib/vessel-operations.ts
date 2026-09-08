@@ -999,6 +999,76 @@ export const computeVesselOperationSummary = (
   };
 };
 
+export const VESSEL_OPERATION_LIST_PAGE_SIZE = 1000;
+
+type VesselPagedResult<T> = {
+  data: T[] | null;
+  error: unknown;
+};
+
+export async function fetchAllVesselPagedRows<T>(
+  loadPage: (from: number, to: number) => PromiseLike<VesselPagedResult<T>>,
+  pageSize = VESSEL_OPERATION_LIST_PAGE_SIZE,
+): Promise<T[]> {
+  const rows: T[] = [];
+  let from = 0;
+
+  for (;;) {
+    const { data, error } = await loadPage(from, from + pageSize - 1);
+    if (error) {
+      throw error;
+    }
+
+    const chunk = data ?? [];
+    rows.push(...chunk);
+    if (chunk.length < pageSize) {
+      break;
+    }
+
+    from += pageSize;
+  }
+
+  return rows;
+}
+
+export type VesselOperationListItem = VesselOperationRecord & {
+  summary: VesselOperationSummary;
+  trailerCount: number;
+  damageCount: number;
+  temperatureCount: number;
+  priorityPending: number;
+  inspectionPending: number;
+};
+
+export const buildVesselOperationListItems = (
+  operations: VesselOperationRecord[],
+  trailerRows: VesselOperationTrailerRecord[],
+): VesselOperationListItem[] => {
+  const trailerByOperation = new Map<string, VesselOperationTrailerRecord[]>();
+  trailerRows.forEach((row) => {
+    const collection = trailerByOperation.get(row.vessel_operation_id) ?? [];
+    collection.push(row);
+    trailerByOperation.set(row.vessel_operation_id, collection);
+  });
+
+  return operations.map((operation) => {
+    const operationTrailers = trailerByOperation.get(operation.id) ?? [];
+    const summary = computeVesselOperationSummary(operationTrailers);
+    const damageCount = operationTrailers.filter((trailer) => trailer.has_damage).length;
+    const temperatureCount = operationTrailers.filter((trailer) => trailer.has_temperature_alert).length;
+
+    return {
+      ...operation,
+      summary,
+      trailerCount: operationTrailers.length,
+      damageCount,
+      temperatureCount,
+      priorityPending: summary.priorityRemaining,
+      inspectionPending: summary.pendingInspection,
+    };
+  });
+};
+
 export const getVesselOperationFilterLabel = (filter: (typeof VESSEL_OPERATION_FILTERS)[number]) => {
   switch (filter) {
     case "today":
