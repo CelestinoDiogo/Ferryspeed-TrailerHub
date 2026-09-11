@@ -158,7 +158,8 @@ describe("Excel persist uses the same SQL CREATE guard", () => {
     expect(persistSource).toContain("persistAssignedExportAllocation");
     expect(persistSource).toContain("insertUnassignedExportAllocation");
     expect(persistSource).toContain("trailerId: null");
-    expect(persistSource).toContain("First failure throws");
+    expect(persistSource).toContain("Row-level failures are recorded");
+    expect(persistSource).toContain("fetchImportTrailerCandidates");
   });
 });
 

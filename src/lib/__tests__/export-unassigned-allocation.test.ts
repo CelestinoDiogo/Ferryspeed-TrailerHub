@@ -60,6 +60,18 @@ class QueryMock {
     return this;
   }
 
+  order() {
+    return this;
+  }
+
+  range(from: number, to: number) {
+    const rows = [...this.matchingRows()];
+    if (this.table === "trailers") {
+      rows.sort((left, right) => String(left.id ?? "").localeCompare(String(right.id ?? "")));
+    }
+    return Promise.resolve({ data: rows.slice(from, to + 1), error: null });
+  }
+
   not() {
     return this;
   }
@@ -335,7 +347,7 @@ describe("persistExportAllocationImport unassigned rows", () => {
     );
   });
 
-  it("rejects assigned persist when SQL CREATE reports stale Delivery", async () => {
+  it("records SQL CREATE failures as conflicts instead of aborting the whole import", async () => {
     const supabase = createSupabaseMock({
       trailers: [eligibleTrailer],
       delivery_bookings: [],
@@ -346,17 +358,32 @@ describe("persistExportAllocationImport unassigned rows", () => {
       error: { message: "Trailer is reserved for Delivery." },
     });
 
-    await expect(persistExportAllocationImport({
+    const result = await persistExportAllocationImport({
       supabase: supabase as never,
       operatorName: "Operator",
-      rows: [{ trailerNumber: "PRO810", customer: "Acme Exports", collectionDate: "2026-08-21" }],
-    })).rejects.toMatchObject({
-      name: "TrailerJobConflictError",
-      message: TRAILER_RESERVED_FOR_DELIVERY_MESSAGE,
+      rows: [
+        { trailerNumber: "PRO810", customer: "Acme Exports", collectionDate: "2026-08-21" },
+        { trailerNumber: "", customer: "Later Assign", collectionDate: "2026-08-22" },
+      ],
     });
+
+    expect(result.created).toEqual([
+      expect.objectContaining({
+        customer: "Later Assign",
+        unassigned: true,
+        collectionDate: "2026-08-22",
+      }),
+    ]);
+    expect(result.conflicts.some((item) => item.reason === TRAILER_RESERVED_FOR_DELIVERY_MESSAGE)).toBe(true);
+    expect(supabase.insertsByTable.export_allocations).toEqual([
+      expect.objectContaining({
+        trailer_id: null,
+        customer: "Later Assign",
+      }),
+    ]);
   });
 
-  it("rejects assigned persist when SQL CREATE reports the trailer is no longer Empty", async () => {
+  it("records Empty-status SQL CREATE failures as conflicts", async () => {
     const supabase = createSupabaseMock({
       trailers: [eligibleTrailer],
       delivery_bookings: [],
@@ -367,11 +394,77 @@ describe("persistExportAllocationImport unassigned rows", () => {
       error: { message: "Trailer is no longer Empty." },
     });
 
-    await expect(persistExportAllocationImport({
+    const result = await persistExportAllocationImport({
       supabase: supabase as never,
       operatorName: "Operator",
       rows: [{ trailerNumber: "PRO810", customer: "Acme Exports", collectionDate: "2026-08-21" }],
-    })).rejects.toThrow("Trailer is no longer Empty.");
+    });
+
+    expect(result.created).toEqual([]);
+    expect(result.conflicts.some((item) => item.reason === "Trailer is no longer Empty.")).toBe(true);
+  });
+
+  it("finds a current trailer beyond the first 1000 candidate rows", async () => {
+    const historical = Array.from({ length: 1000 }, (_, index) => ({
+      id: `hist-${String(index).padStart(4, "0")}`,
+      trailer_number: `OLD${index}`,
+      load_status: "Empty",
+      departure_date: "2025-01-01",
+      operational_status: "Departed",
+      is_local: false,
+      compound_position: null,
+    }));
+
+    const supabase = createSupabaseMock({
+      trailers: [...historical, eligibleTrailer],
+      delivery_bookings: [],
+      export_allocations: [],
+      trailer_events: [],
+    });
+
+    const result = await persistExportAllocationImport({
+      supabase: supabase as never,
+      operatorName: "Operator",
+      rows: [{ trailerNumber: "PRO810", customer: "Paged Fleet", collectionDate: "2026-08-21" }],
+    });
+
+    expect(result.created).toEqual([
+      expect.objectContaining({
+        customer: "Paged Fleet",
+        trailerNumber: "PRO810",
+        unassigned: false,
+      }),
+    ]);
+    expect(result.invalid).toEqual([]);
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it("does not create a second unassigned allocation for the same confirm payload", async () => {
+    const supabase = createSupabaseMock({
+      trailers: [eligibleTrailer],
+      delivery_bookings: [],
+      export_allocations: [],
+      trailer_events: [],
+    });
+    const rows = [
+      { trailerNumber: "", customer: "Blank Trailer Customer", collectionDate: "2026-08-21", collectionAddress: "Yard 1" },
+    ];
+
+    const first = await persistExportAllocationImport({
+      supabase: supabase as never,
+      operatorName: "Operator",
+      rows,
+    });
+    const second = await persistExportAllocationImport({
+      supabase: supabase as never,
+      operatorName: "Operator",
+      rows,
+    });
+
+    expect(first.created).toHaveLength(1);
+    expect(second.created).toHaveLength(0);
+    expect(second.duplicates[0]?.reason).toContain("already exists");
+    expect(supabase.insertsByTable.export_allocations).toHaveLength(1);
   });
 });
 

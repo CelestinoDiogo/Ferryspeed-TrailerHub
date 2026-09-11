@@ -28,18 +28,29 @@ describe("Export Excel import contract", () => {
     expect(pageSource).toContain("Import Excel");
     expect(pageSource).toContain("setImportPreview(payload.preview)");
     expect(pageSource).toContain("Confirm import");
+    expect(pageSource).toContain('accept=".xlsx"');
+    expect(pageSource).toContain("confirmLockRef");
+    expect(pageSource).toContain("Show imported operations");
     expect(pageSource).not.toContain(".from(\"export_allocations\").insert");
   });
 
   it("re-checks trailer eligibility on confirm and never fakes a trailer id", () => {
     expect(pageSource).toContain("/api/imports/export-allocations");
     expect(persistSource).toContain("previewExportAllocationImportRows");
+    expect(persistSource).toContain("fetchImportTrailerCandidates");
     expect(persistSource).toContain("trailerId: row.trailer.id");
     expect(persistSource).toContain("trailerId: null");
     expect(persistSource).toContain("trailerNumber: null");
     expect(persistSource).not.toContain("placeholder");
   });
+
+  it("keeps zero-created confirm results visible instead of treating them as success", () => {
+    expect(pageSource).toContain("No export allocations were created from this Excel import.");
+    expect(pageSource).toContain("created.length === 0");
+    expect(pageSource).not.toContain("if (!response.ok && !payload.result?.created?.length)");
+  });
 });
+
 
 describe("Export later trailer assignment contract", () => {
   it("assigns a trailer later through the server eligibility route", () => {

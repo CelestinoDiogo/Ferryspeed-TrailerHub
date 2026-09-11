@@ -4,6 +4,7 @@ import {
   DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES,
   type ExportAllocationRecord,
 } from "@/lib/export-allocation";
+import { fetchAllImportPagedRows } from "@/lib/imports/fetch-import-trailers";
 import { getVesselOperationReport } from "@/lib/vessel-report";
 
 export type ReportSupabase = SupabaseClient<Database>;
@@ -73,24 +74,25 @@ export async function loadExportAllocationsForReport(supabase: ReportSupabase) {
     updated_at
   `;
 
-  const runQuery = async (columns: string) =>
+  const loadPage = (columns: string) => (from: number, to: number) =>
     supabase
       .from("export_allocations")
       .select(columns)
       .order("collection_date", { ascending: true })
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, to);
 
-  let result = await runQuery(queryColumns);
-
-  if (result.error) {
-    result = await runQuery(fallbackColumns);
-
-    if (result.error) {
-      throw new Error([result.error.message, result.error.details, result.error.hint].filter(Boolean).join(" - "));
+  try {
+    return await fetchAllImportPagedRows(loadPage(queryColumns)) as unknown as ExportAllocationRecord[];
+  } catch (error) {
+    try {
+      return await fetchAllImportPagedRows(loadPage(fallbackColumns)) as unknown as ExportAllocationRecord[];
+    } catch (fallbackError) {
+      const fallback = fallbackError instanceof Error ? fallbackError : error;
+      throw new Error(fallback instanceof Error ? fallback.message : "Unable to load export allocations.");
     }
   }
-
-  return (result.data ?? []) as unknown as ExportAllocationRecord[];
 }
 
 export async function loadDeliveriesForReport(supabase: ReportSupabase) {

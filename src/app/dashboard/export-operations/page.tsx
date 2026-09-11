@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { HistoryDateRangeFilter } from "@/components/common/history-date-range-filter";
 import { OperationalActionBar } from "@/components/operations/operational-action-bar";
 import { TrailerOperationsPanel } from "@/components/operations/trailer-operations-panel";
@@ -55,6 +55,7 @@ import { advanceExportAllocationStatus, undoExportAllocationStatus } from "@/lib
 import {
   toExportAllocationConfirmRows,
   UNASSIGNED_EXPORT_TRAILER_LABEL,
+  type ExportAllocationImportIssue,
   type ExportAllocationImportPreview,
 } from "@/lib/imports/export-allocation-import";
 import { getSessionToken } from "@/lib/voice/session";
@@ -155,6 +156,40 @@ const formatDateTime = (value?: string | null) => {
     return "-";
   }
 };
+
+type ExportImportCreatedRow = {
+  id: string;
+  trailerNumber: string | null;
+  customer: string;
+  unassigned: boolean;
+  collectionDate?: string | null;
+  rowNumber?: number | null;
+};
+
+type ExportImportConfirmPayload = {
+  error?: string;
+  result?: {
+    created?: ExportImportCreatedRow[];
+    blockedUnassigned?: Array<{ customer: string; reason: string }>;
+    invalid?: Array<Partial<ExportAllocationImportIssue> & { reason: string }>;
+    conflicts?: Array<Partial<ExportAllocationImportIssue> & { reason: string }>;
+    duplicates?: Array<Partial<ExportAllocationImportIssue> & { reason: string }>;
+  };
+};
+
+type ExportImportSummary = {
+  created: ExportImportCreatedRow[];
+  leftoverCount: number;
+};
+
+const toPreviewIssue = (
+  item: Partial<ExportAllocationImportIssue> & { reason: string },
+): ExportAllocationImportIssue => ({
+  trailerNumber: item.trailerNumber,
+  reason: item.reason,
+  rowNumber: item.rowNumber,
+  sourceLine: item.sourceLine ?? "",
+});
 
 type HeaderStatusFilter = "all" | "active" | "at_customer" | "completed";
 
@@ -312,8 +347,10 @@ function ExportOperationsPageContent() {
   const [sortBy, setSortBy] = useState<"collection_date" | "trailer_asc" | "trailer_desc">("collection_date");
   const [importPreview, setImportPreview] = useState<ExportAllocationImportPreview | null>(null);
   const [importFileName, setImportFileName] = useState<string | null>(null);
+  const [importSummary, setImportSummary] = useState<ExportImportSummary | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isConfirmingImport, setIsConfirmingImport] = useState(false);
+  const confirmLockRef = useRef(false);
 
   const historyRange = useMemo<HistoryDateRangeValue>(() => {
     const preset = normalizeHistoryPreset(historyPresetQuery);
@@ -422,6 +459,29 @@ function ExportOperationsPageContent() {
     updateFilters({ status: next });
   };
 
+  const revealImportedOperations = (created: ExportImportCreatedRow[]) => {
+    const dates = created
+      .map((row) => (row.collectionDate ?? "").trim().slice(0, 10))
+      .filter(Boolean)
+      .sort();
+    if (dates.length === 0) {
+      return;
+    }
+
+    updateFilters({
+      customers: [],
+      status: "all",
+      ownership: "all",
+      history: {
+        preset: "custom",
+        startDate: dates[0],
+        endDate: dates[dates.length - 1],
+      },
+    });
+    setSearchTerm("");
+    setPrefixFilter("all");
+  };
+
   const handleImportExcelSelected = async (file: File | null) => {
     if (!file) {
       return;
@@ -433,6 +493,7 @@ function ExportOperationsPageContent() {
     setWarning(null);
     setImportPreview(null);
     setImportFileName(file.name);
+    setImportSummary(null);
 
     try {
       const token = await getSessionToken();
@@ -463,7 +524,7 @@ function ExportOperationsPageContent() {
   };
 
   const handleConfirmImportedAllocations = async () => {
-    if (!importPreview) {
+    if (confirmLockRef.current || isConfirmingImport || !importPreview) {
       return;
     }
 
@@ -473,6 +534,7 @@ function ExportOperationsPageContent() {
       return;
     }
 
+    confirmLockRef.current = true;
     setIsConfirmingImport(true);
     setError(null);
     setWarning(null);
@@ -488,46 +550,88 @@ function ExportOperationsPageContent() {
         body: JSON.stringify({ rows }),
       });
 
-      const payload = (await response.json()) as {
-        error?: string;
-        result?: {
-          created: Array<{ id: string; trailerNumber: string; customer: string }>;
-          blockedUnassigned: Array<{ customer: string; reason: string }>;
-          conflicts: Array<{ reason: string }>;
-        };
-      };
+      const payload = (await response.json()) as ExportImportConfirmPayload;
+      const result = payload.result;
+      const created = result?.created ?? [];
+      const leftoverIssues = [
+        ...(result?.invalid ?? []),
+        ...(result?.conflicts ?? []),
+        ...(result?.duplicates ?? []),
+      ];
 
-      if (!response.ok && !payload.result?.created?.length) {
-        throw new Error(payload.error || "Unable to confirm export Excel import.");
+      if (created.length === 0) {
+        setError(payload.error || "No export allocations were created from this Excel import.");
+        if (result) {
+          setImportPreview((current) => current
+            ? {
+                ...current,
+                accepted: [],
+                unassigned: [],
+                warnings: [],
+                invalid: (result.invalid ?? []).map(toPreviewIssue),
+                conflicts: (result.conflicts ?? []).map(toPreviewIssue),
+                duplicates: (result.duplicates ?? []).map(toPreviewIssue),
+                wroteRecords: false,
+              }
+            : current);
+        }
+        if (!result) {
+          throw new Error(payload.error || "Unable to confirm export Excel import.");
+        }
+        return;
       }
 
-      const createdCount = payload.result?.created.length ?? 0;
-      const unassignedCreated = payload.result?.created.filter((row) => !row.trailerNumber).length ?? 0;
-      if (createdCount > 0) {
-        setSuccess(
-          unassignedCreated > 0
-            ? `${createdCount} export allocation${createdCount === 1 ? "" : "s"} created from Excel, including ${unassignedCreated} unassigned.`
-            : `${createdCount} export allocation${createdCount === 1 ? "" : "s"} created from Excel.`,
-        );
+      const leftoverCount = leftoverIssues.length;
+      setImportSummary({ created, leftoverCount });
+      setSuccess(
+        leftoverCount > 0
+          ? `${created.length} export allocation${created.length === 1 ? "" : "s"} created from Excel. ${leftoverCount} row${leftoverCount === 1 ? "" : "s"} still need attention.`
+          : created.some((row) => row.unassigned || !row.trailerNumber)
+            ? `${created.length} export allocation${created.length === 1 ? "" : "s"} created from Excel, including ${created.filter((row) => row.unassigned || !row.trailerNumber).length} unassigned.`
+            : `${created.length} export allocation${created.length === 1 ? "" : "s"} created from Excel.`,
+      );
+
+      if (leftoverCount > 0) {
+        setImportPreview({
+          accepted: [],
+          unassigned: [],
+          warnings: [],
+          invalid: (result?.invalid ?? []).map(toPreviewIssue),
+          conflicts: (result?.conflicts ?? []).map(toPreviewIssue),
+          duplicates: (result?.duplicates ?? []).map(toPreviewIssue),
+          wroteRecords: false,
+        });
+      } else {
+        setImportPreview(null);
+        setImportFileName(null);
       }
 
-      setImportPreview(null);
-      setImportFileName(null);
-      await loadAllocations({ showLoading: false });
+      const loadedRows = await loadAllocations({ showLoading: false, preserveMessages: true });
+      const hiddenCreated = created.filter((row) => {
+        const collectionDateKey = getDateKey(row.collectionDate);
+        return !isDateWithinHistoryRange(collectionDateKey, historyRange)
+          || !loadedRows.some((item) => item.id === row.id);
+      });
+      if (hiddenCreated.length > 0) {
+        revealImportedOperations(created);
+      }
     } catch (confirmError) {
       setError(confirmError instanceof Error ? confirmError.message : "Unable to confirm export Excel import.");
     } finally {
+      confirmLockRef.current = false;
       setIsConfirmingImport(false);
     }
   };
 
-  const loadAllocations = async (options?: { showLoading?: boolean }) => {
+  const loadAllocations = async (options?: { showLoading?: boolean; preserveMessages?: boolean }) => {
     const showLoading = options?.showLoading ?? true;
     if (showLoading) {
       setIsLoading(true);
     }
-    setError(null);
-    setWarning(null);
+    if (!options?.preserveMessages) {
+      setError(null);
+      setWarning(null);
+    }
 
     try {
       const rows = await loadExportAllocationsForReport(supabase);
@@ -597,8 +701,10 @@ function ExportOperationsPageContent() {
       });
 
       setAllocations(withOwnership);
+      return withOwnership;
     } catch (loadErr) {
       setError(loadErr instanceof Error ? loadErr.message : "Unable to load export allocations.");
+      return [];
     } finally {
       if (showLoading) {
         setIsLoading(false);
@@ -1227,7 +1333,7 @@ function ExportOperationsPageContent() {
               {isImporting ? "Reading Excel..." : "Import Excel"}
               <input
                 type="file"
-                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                accept=".xlsx"
                 className="hidden"
                 disabled={isImporting || isConfirmingImport}
                 onChange={(event) => {
@@ -1280,10 +1386,47 @@ function ExportOperationsPageContent() {
                   onClick={() => {
                     setImportPreview(null);
                     setImportFileName(null);
+                    setImportSummary(null);
                   }}
                   className="rounded-xl border border-white/10 bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700"
                 >
                   Discard preview
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {importSummary ? (
+            <div className="mt-4 space-y-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 p-4 text-sm text-cyan-100">
+              <p className="font-semibold text-cyan-50">
+                Created {importSummary.created.length} export allocation{importSummary.created.length === 1 ? "" : "s"}
+                {importSummary.leftoverCount > 0
+                  ? `. ${importSummary.leftoverCount} row${importSummary.leftoverCount === 1 ? "" : "s"} were not created.`
+                  : "."}
+              </p>
+              {importSummary.created.map((row) => (
+                <p key={row.id}>
+                  {row.unassigned || !row.trailerNumber ? UNASSIGNED_EXPORT_TRAILER_LABEL : row.trailerNumber}
+                  {" · "}
+                  {row.customer}
+                  {" · "}
+                  {formatDate(row.collectionDate)}
+                  {" · created"}
+                </p>
+              ))}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => revealImportedOperations(importSummary.created)}
+                  className="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                >
+                  Show imported operations
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImportSummary(null)}
+                  className="rounded-xl border border-white/10 bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+                >
+                  Dismiss
                 </button>
               </div>
             </div>

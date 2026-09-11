@@ -4,9 +4,11 @@ import { EXPORT_ACTIVE_STATUS_QUERY_VALUES, UNASSIGNED_EXPORT_TRAILER_LABEL } fr
 import {
   confirmRowsToParsedRows,
   previewExportAllocationImportRows,
+  unassignedExportImportKey,
   type ExportAllocationImportCandidate,
   type ExportAllocationImportConfirmRow,
 } from "@/lib/imports/export-allocation-import";
+import { fetchAllImportPagedRows, fetchImportTrailerCandidates } from "@/lib/imports/fetch-import-trailers";
 import { toExportPersistTimestamp } from "@/lib/imports/import-normalize";
 import {
   DELIVERY_BOOKING_RELEASE_STATUS_QUERY,
@@ -32,13 +34,32 @@ type PersistAllocationInput = {
   notes: string | null;
 };
 
-export type ExportAllocationImportPersistResult = {
-  created: Array<{ id: string; trailerNumber: string | null; customer: string; unassigned: boolean }>;
-  blockedUnassigned: Array<{ customer: string; reason: string }>;
-  conflicts: Array<{ trailerNumber?: string; reason: string }>;
-  invalid: Array<{ reason: string }>;
-  duplicates: Array<{ reason: string }>;
+export type ExportAllocationImportPersistIssue = {
+  trailerNumber?: string;
+  reason: string;
+  rowNumber?: number;
+  sourceLine?: string;
 };
+
+export type ExportAllocationImportPersistCreated = {
+  id: string;
+  trailerNumber: string | null;
+  customer: string;
+  unassigned: boolean;
+  collectionDate: string;
+  rowNumber?: number;
+};
+
+export type ExportAllocationImportPersistResult = {
+  created: ExportAllocationImportPersistCreated[];
+  blockedUnassigned: Array<{ customer: string; reason: string }>;
+  conflicts: ExportAllocationImportPersistIssue[];
+  invalid: ExportAllocationImportPersistIssue[];
+  duplicates: ExportAllocationImportPersistIssue[];
+};
+
+export const EXPORT_IMPORT_ZERO_CREATED_MESSAGE =
+  "No export allocations were created from this Excel import.";
 
 const logExportAllocationActivity = async (input: {
   supabase: RouteSupabase;
@@ -166,18 +187,27 @@ const insertUnassignedExportAllocation = async (input: {
   return { id: allocationData.id };
 };
 
+const mapPreviewIssue = (item: {
+  trailerNumber?: string;
+  reason: string;
+  rowNumber?: number;
+  sourceLine: string;
+}): ExportAllocationImportPersistIssue => ({
+  trailerNumber: item.trailerNumber,
+  reason: item.reason,
+  rowNumber: item.rowNumber,
+  sourceLine: item.sourceLine,
+});
+
+const persistErrorMessage = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message.trim() ? error.message : fallback;
+
 export async function persistExportAllocationImport(input: {
   supabase: RouteSupabase;
   operatorName: string;
   rows: ExportAllocationImportConfirmRow[];
 }): Promise<ExportAllocationImportPersistResult> {
-  const { data: trailerData, error: trailerError } = await input.supabase
-    .from("trailers")
-    .select("id, trailer_number, load_status, departure_date, operational_status, is_local, compound_position");
-
-  if (trailerError) {
-    throw new Error(trailerError.message || "Unable to load trailers for export import.");
-  }
+  const trailerData = await fetchImportTrailerCandidates(input.supabase);
 
   const [{ data: activeDeliveries, error: deliveryError }, { data: activeExports, error: exportError }] = await Promise.all([
     input.supabase
@@ -205,78 +235,134 @@ export async function persistExportAllocationImport(input: {
 
   const preview = previewExportAllocationImportRows(confirmRowsToParsedRows(input.rows), candidates);
   const created: ExportAllocationImportPersistResult["created"] = [];
+  const conflicts = preview.conflicts.map(mapPreviewIssue);
+  const invalid = preview.invalid.map(mapPreviewIssue);
+  const duplicates = preview.duplicates.map(mapPreviewIssue);
   const nowIso = new Date().toISOString();
 
+  const unassignedCustomers = Array.from(new Set(preview.unassigned.map((row) => row.customer).filter(Boolean)));
+  const existingUnassignedKeys = new Set<string>();
+  if (unassignedCustomers.length > 0) {
+    const existingUnassigned = await fetchAllImportPagedRows((from, to) =>
+      input.supabase
+        .from("export_allocations")
+        .select("customer, collection_date, collection_address, booking_reference, trailer_id, status")
+        .is("trailer_id", null)
+        .in("status", [...EXPORT_ACTIVE_STATUS_QUERY_VALUES])
+        .in("customer", unassignedCustomers)
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+
+    for (const row of existingUnassigned) {
+      existingUnassignedKeys.add(unassignedExportImportKey({
+        customer: String(row.customer ?? ""),
+        collection_date: String(row.collection_date ?? ""),
+        booking_reference: typeof row.booking_reference === "string" ? row.booking_reference : "",
+        collection_address: typeof row.collection_address === "string" ? row.collection_address : "",
+      }));
+    }
+  }
+
   // Assigned rows go through the same SQL CREATE guard, sequentially.
-  // First failure throws (current persist behavior). Not a single all-or-nothing batch.
+  // Row-level failures are recorded so mixed workbooks can still create valid rows.
   for (const row of preview.accepted) {
     const expectedReturnAt = toExportPersistTimestamp(row.expected_return_at);
 
-    const inserted = await persistAssignedExportAllocation({
-      supabase: input.supabase,
-      operatorName: input.operatorName,
-      nowIso,
-      row: {
-        trailerId: row.trailer.id,
+    try {
+      const inserted = await persistAssignedExportAllocation({
+        supabase: input.supabase,
+        operatorName: input.operatorName,
+        nowIso,
+        row: {
+          trailerId: row.trailer.id,
+          trailerNumber: row.trailer_number,
+          customer: row.customer,
+          collectionAddress: row.collection_address || null,
+          haulier: row.haulier || null,
+          bookingReference: row.booking_reference || null,
+          loadType: row.load_type || null,
+          collectionDate: row.collection_date,
+          expectedReturnAt,
+          priority: row.priority,
+          notes: row.notes || null,
+        },
+      });
+
+      created.push({
+        id: inserted.id,
         trailerNumber: row.trailer_number,
         customer: row.customer,
-        collectionAddress: row.collection_address || null,
-        haulier: row.haulier || null,
-        bookingReference: row.booking_reference || null,
-        loadType: row.load_type || null,
+        unassigned: false,
         collectionDate: row.collection_date,
-        expectedReturnAt,
-        priority: row.priority,
-        notes: row.notes || null,
-      },
-    });
-
-    created.push({
-      id: inserted.id,
-      trailerNumber: row.trailer_number,
-      customer: row.customer,
-      unassigned: false,
-    });
+        rowNumber: row.rowNumber,
+      });
+    } catch (error) {
+      conflicts.push({
+        trailerNumber: row.trailer_number,
+        reason: persistErrorMessage(error, "Unable to create export allocation."),
+        rowNumber: row.rowNumber,
+        sourceLine: row.sourceLine,
+      });
+    }
   }
 
   for (const row of preview.unassigned) {
+    const duplicateKey = unassignedExportImportKey(row);
+    if (existingUnassignedKeys.has(duplicateKey)) {
+      duplicates.push({
+        reason: `An unassigned export allocation for ${row.customer} on ${row.collection_date} already exists.`,
+        rowNumber: row.rowNumber,
+        sourceLine: row.sourceLine,
+      });
+      continue;
+    }
+
     const expectedReturnAt = toExportPersistTimestamp(row.expected_return_at);
 
-    const inserted = await insertUnassignedExportAllocation({
-      supabase: input.supabase,
-      operatorName: input.operatorName,
-      nowIso,
-      row: {
-        trailerId: null,
+    try {
+      const inserted = await insertUnassignedExportAllocation({
+        supabase: input.supabase,
+        operatorName: input.operatorName,
+        nowIso,
+        row: {
+          trailerId: null,
+          trailerNumber: null,
+          customer: row.customer,
+          collectionAddress: row.collection_address || null,
+          haulier: row.haulier || null,
+          bookingReference: row.booking_reference || null,
+          loadType: row.load_type || null,
+          collectionDate: row.collection_date,
+          expectedReturnAt,
+          priority: row.priority,
+          notes: row.notes || null,
+        },
+      });
+
+      existingUnassignedKeys.add(duplicateKey);
+      created.push({
+        id: inserted.id,
         trailerNumber: null,
         customer: row.customer,
-        collectionAddress: row.collection_address || null,
-        haulier: row.haulier || null,
-        bookingReference: row.booking_reference || null,
-        loadType: row.load_type || null,
+        unassigned: true,
         collectionDate: row.collection_date,
-        expectedReturnAt,
-        priority: row.priority,
-        notes: row.notes || null,
-      },
-    });
-
-    created.push({
-      id: inserted.id,
-      trailerNumber: null,
-      customer: row.customer,
-      unassigned: true,
-    });
+        rowNumber: row.rowNumber,
+      });
+    } catch (error) {
+      invalid.push({
+        reason: persistErrorMessage(error, `Unable to create export allocation for ${UNASSIGNED_EXPORT_TRAILER_LABEL}.`),
+        rowNumber: row.rowNumber,
+        sourceLine: row.sourceLine,
+      });
+    }
   }
 
   return {
     created,
     blockedUnassigned: [],
-    conflicts: preview.conflicts.map((item) => ({
-      trailerNumber: item.trailerNumber,
-      reason: item.reason,
-    })),
-    invalid: preview.invalid.map((item) => ({ reason: item.reason })),
-    duplicates: preview.duplicates.map((item) => ({ reason: item.reason })),
+    conflicts,
+    invalid,
+    duplicates,
   };
 }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  AMBIGUOUS_EXPORT_SHEETS_MESSAGE,
   confirmRowsToParsedRows,
   EXPORT_ALLOCATIONS_REQUIRE_TRAILER_ID,
+  parseExportAllocationSpreadsheet,
   previewExportAllocationImportRows,
   previewExportAllocationSpreadsheet,
   resolveExportFleetMatch,
@@ -9,7 +11,8 @@ import {
   UNASSIGNED_EXPORT_TRAILER_LABEL,
   UNASSIGNED_EXPORT_SCHEMA_MESSAGE,
 } from "@/lib/imports/export-allocation-import";
-import { buildExportAllocationWorkbook } from "@/lib/imports/__tests__/spreadsheet-fixtures";
+import { SpreadsheetImportValidationError } from "@/lib/imports/spreadsheet-security";
+import { buildExportAllocationWorkbook, buildWorkbookFromSheets } from "@/lib/imports/__tests__/spreadsheet-fixtures";
 import { TRAILER_ACTIVE_EXPORT_ALLOCATION_MESSAGE, TRAILER_RESERVED_FOR_DELIVERY_MESSAGE } from "@/lib/trailer-job-eligibility";
 
 const trailers = [
@@ -310,3 +313,77 @@ describe("export Excel import hardening", () => {
     expect(preview.conflicts).toHaveLength(2);
   });
 });
+
+describe("export Excel sheet and header selection", () => {
+  it("skips an instructions sheet that only has Trailer/Date and reads the later export sheet", () => {
+    const bytes = buildWorkbookFromSheets([
+      {
+        name: "INSTRUCTIONS",
+        rows: [
+          ["Trailer", "Date"],
+          ["PRO810", "21/08/2026"],
+        ],
+      },
+      {
+        name: "EXPORT ALLOCATIONS",
+        rows: [
+          ["Trailer No.", "Customer", "Collection Date"],
+          ["", "Blank Trailer Customer", "21/08/2026"],
+        ],
+      },
+    ]);
+
+    const preview = previewExportAllocationSpreadsheet(bytes, trailers);
+    expect(preview.unassigned).toHaveLength(1);
+    expect(preview.unassigned[0]).toMatchObject({
+      customer: "Blank Trailer Customer",
+      collection_date: "2026-08-21",
+      trailer_number: "",
+    });
+  });
+
+  it("accepts operator header aliases with a blank Trailer No.", () => {
+    const preview = previewExportAllocationSpreadsheet(
+      buildExportAllocationWorkbook([
+        ["Trailer Number", "Customer Name", "Collect Date"],
+        ["", "Alias Customer", "21/08/2026"],
+      ]),
+      trailers,
+    );
+
+    expect(preview.unassigned).toHaveLength(1);
+    expect(preview.unassigned[0]).toMatchObject({
+      customer: "Alias Customer",
+      collection_date: "2026-08-21",
+      persistBlocked: false,
+    });
+  });
+
+  it("rejects a workbook with more than one credible export sheet", () => {
+    const bytes = buildWorkbookFromSheets([
+      {
+        name: "Sheet1",
+        rows: [
+          ["Customer", "Collection Date"],
+          ["First", "2026-08-21"],
+        ],
+      },
+      {
+        name: "Sheet2",
+        rows: [
+          ["Customer Name", "Collect Date"],
+          ["Second", "2026-08-22"],
+        ],
+      },
+    ]);
+
+    expect(() => parseExportAllocationSpreadsheet(bytes)).toThrow(AMBIGUOUS_EXPORT_SHEETS_MESSAGE);
+  });
+
+  it("surfaces a readable error for a malformed ZIP that is not a workbook", () => {
+    const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    expect(() => parseExportAllocationSpreadsheet(bytes)).toThrow(SpreadsheetImportValidationError);
+    expect(() => parseExportAllocationSpreadsheet(bytes)).toThrow(/could not be read|No export allocation rows were found/);
+  });
+});
+

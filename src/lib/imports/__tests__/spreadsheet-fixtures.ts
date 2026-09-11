@@ -19,12 +19,18 @@ export const workbookToBytes = (workbook: XLSX.WorkBook) => {
   return new Uint8Array(buffer);
 };
 
-export const buildWorkbook = (sheetName: string, rows: Array<Array<string | number>>) => {
+export const buildWorkbookFromSheets = (
+  sheets: Array<{ name: string; rows: Array<Array<string | number>> }>,
+) => {
   const workbook = XLSX.utils.book_new();
-  const sheet = XLSX.utils.aoa_to_sheet(rows);
-  XLSX.utils.book_append_sheet(workbook, sheet, sheetName);
+  sheets.forEach((sheet) => {
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(sheet.rows), sheet.name);
+  });
   return workbookToBytes(workbook);
 };
+
+export const buildWorkbook = (sheetName: string, rows: Array<Array<string | number>>) =>
+  buildWorkbookFromSheets([{ name: sheetName, rows }]);
 
 export const buildVesselPresentationWorkbook = () =>
   buildWorkbook("FERRYSPEED VPL", [

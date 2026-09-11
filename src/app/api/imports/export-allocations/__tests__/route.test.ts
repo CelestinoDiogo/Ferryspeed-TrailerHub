@@ -9,5 +9,9 @@ describe("Export allocation Excel confirm API contract", () => {
     expect(source).toContain("export_operations");
     expect(source).toContain('"edit"');
     expect(source).not.toContain("UNASSIGNED_EXPORT_SCHEMA_MESSAGE");
+    expect(source).toContain("EXPORT_IMPORT_ZERO_CREATED_MESSAGE");
+    expect(source).toContain("422");
+    expect(source).not.toContain("status: result.created.length > 0 ? 201 : 200");
   });
 });
+

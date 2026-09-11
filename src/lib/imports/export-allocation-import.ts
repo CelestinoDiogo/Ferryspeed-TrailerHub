@@ -239,14 +239,35 @@ const headerMapForRow = (row: string[]) => {
   return headerMap;
 };
 
+export const AMBIGUOUS_EXPORT_SHEETS_MESSAGE =
+  "This workbook has more than one export data sheet. Keep a single export allocations sheet and try again.";
+
+export function unassignedExportImportKey(row: {
+  customer: string;
+  collection_date: string;
+  booking_reference?: string | null;
+  collection_address?: string | null;
+}) {
+  return [
+    row.customer.trim(),
+    row.collection_date.trim().slice(0, 10),
+    (row.booking_reference ?? "").trim(),
+    (row.collection_address ?? "").trim(),
+  ].join("|").toLowerCase();
+}
+
+const hasRequiredExportHeaders = (headerMap: Map<number, ExportAllocationImportField>) => {
+  const fields = Array.from(headerMap.values());
+  return fields.includes("customer") && fields.includes("collection_date");
+};
+
 const findExportHeader = (rows: string[][]) => {
   const scanLimit = Math.min(rows.length, HEADER_SCAN_ROWS);
   let best: { index: number; headerMap: Map<number, ExportAllocationImportField> } | null = null;
 
   for (let index = 0; index < scanLimit; index += 1) {
     const headerMap = headerMapForRow(rows[index] ?? []);
-    const hasJobField = Array.from(headerMap.values()).some((field) => field === "customer" || field === "booking_reference" || field === "collection_date" || field === "trailer_number");
-    if (!hasJobField) {
+    if (!hasRequiredExportHeaders(headerMap)) {
       continue;
     }
 
@@ -258,8 +279,63 @@ const findExportHeader = (rows: string[][]) => {
   return best;
 };
 
+const parseExportRowsFromSheet = (
+  rows: string[][],
+  header: { index: number; headerMap: Map<number, ExportAllocationImportField> },
+) => {
+  const parsedRows: ExportAllocationImportParsedRow[] = [];
+
+  rows.slice(header.index + 1).forEach((cells, offset) => {
+    if (isEmptyRow(cells)) {
+      return;
+    }
+
+    const rowNumber = header.index + offset + 2;
+    const sourceLine = cells
+      .map((value, cellIndex) => displayImportCell(value, header.headerMap.get(cellIndex)))
+      .filter(Boolean)
+      .join(" | ");
+    const parsed = emptyParsedRow(rowNumber, sourceLine);
+
+    cells.forEach((value, cellIndex) => {
+      const field = header.headerMap.get(cellIndex);
+      if (!field) {
+        return;
+      }
+
+      const trimmed = value.trim();
+      if (field === "priority") {
+        parsed.priority = normalizeExportImportPriority(trimmed);
+        return;
+      }
+
+      if (field === "trailer_number") {
+        parsed.trailer_number = normalizeImportTrailerNumber(trimmed);
+        return;
+      }
+
+      if (field === "collection_date") {
+        parsed.collection_date = parseImportDate(trimmed) ?? "";
+        return;
+      }
+
+      if (field === "expected_return_at") {
+        parsed.expected_return_at = parseImportDateTime(trimmed) ?? "";
+        return;
+      }
+
+      parsed[field] = trimmed;
+    });
+
+    parsedRows.push(parsed);
+  });
+
+  return parsedRows;
+};
+
 export function parseExportAllocationSpreadsheet(bytes: Uint8Array): ExportAllocationImportParsedRow[] {
   const sheets = readSpreadsheetWorkbookGrids(bytes);
+  const credibleSheets: Array<{ name: string; rows: ExportAllocationImportParsedRow[] }> = [];
 
   for (const sheet of sheets) {
     const header = findExportHeader(sheet.rows);
@@ -267,59 +343,21 @@ export function parseExportAllocationSpreadsheet(bytes: Uint8Array): ExportAlloc
       continue;
     }
 
-    const rows: ExportAllocationImportParsedRow[] = [];
-
-    sheet.rows.slice(header.index + 1).forEach((cells, offset) => {
-      if (isEmptyRow(cells)) {
-        return;
-      }
-
-      const rowNumber = header.index + offset + 2;
-      const sourceLine = cells
-        .map((value, cellIndex) => displayImportCell(value, header.headerMap.get(cellIndex)))
-        .filter(Boolean)
-        .join(" | ");
-      const parsed = emptyParsedRow(rowNumber, sourceLine);
-
-      cells.forEach((value, cellIndex) => {
-        const field = header.headerMap.get(cellIndex);
-        if (!field) {
-          return;
-        }
-
-        const trimmed = value.trim();
-        if (field === "priority") {
-          parsed.priority = normalizeExportImportPriority(trimmed);
-          return;
-        }
-
-        if (field === "trailer_number") {
-          parsed.trailer_number = normalizeImportTrailerNumber(trimmed);
-          return;
-        }
-
-        if (field === "collection_date") {
-          parsed.collection_date = parseImportDate(trimmed) ?? "";
-          return;
-        }
-
-        if (field === "expected_return_at") {
-          parsed.expected_return_at = parseImportDateTime(trimmed) ?? "";
-          return;
-        }
-
-        parsed[field] = trimmed;
-      });
-
-      rows.push(parsed);
-    });
-
+    const rows = parseExportRowsFromSheet(sheet.rows, header);
     if (rows.length > 0) {
-      return rows;
+      credibleSheets.push({ name: sheet.name, rows });
     }
   }
 
-  throw new SpreadsheetImportValidationError("No export allocation rows were found in this workbook.");
+  if (credibleSheets.length === 0) {
+    throw new SpreadsheetImportValidationError("No export allocation rows were found in this workbook.");
+  }
+
+  if (credibleSheets.length > 1) {
+    throw new SpreadsheetImportValidationError(AMBIGUOUS_EXPORT_SHEETS_MESSAGE);
+  }
+
+  return credibleSheets[0].rows;
 }
 
 const trailerConflictReason = (trailer: ExportAllocationImportCandidate) => {
@@ -390,7 +428,7 @@ export function previewExportAllocationImportRows(
     };
 
     if (!rawTrailer) {
-      const duplicateKey = [customer, collectionDate, normalizedRow.booking_reference.trim(), normalizedRow.collection_address.trim()].join("|").toLowerCase();
+      const duplicateKey = unassignedExportImportKey(normalizedRow);
       if (seenUnassignedKeys.has(duplicateKey)) {
         duplicates.push({
           sourceLine: row.sourceLine,

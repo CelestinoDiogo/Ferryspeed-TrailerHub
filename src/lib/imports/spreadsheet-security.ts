@@ -4,6 +4,7 @@ export const SPREADSHEET_ACCEPTED_MIME_TYPES = new Set([
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/octet-stream",
   "application/zip",
+  "application/vnd.ms-excel",
 ]);
 
 const ZIP_MAGIC = "PK";
@@ -17,8 +18,6 @@ export class SpreadsheetImportValidationError extends Error {
     this.status = status;
   }
 }
-
-const normalizeMimeType = (value?: string | null) => (value ?? "").trim().toLowerCase();
 
 const hasXlsxExtension = (fileName?: string | null) =>
   (fileName ?? "").trim().toLowerCase().endsWith(".xlsx");
@@ -46,11 +45,6 @@ export function validateSpreadsheetUpload(input: {
   }
 
   if (!hasXlsxExtension(input.fileName)) {
-    throw new SpreadsheetImportValidationError("Only .xlsx Excel files can be imported.");
-  }
-
-  const mimeType = normalizeMimeType(input.mimeType);
-  if (mimeType.length > 0 && !SPREADSHEET_ACCEPTED_MIME_TYPES.has(mimeType)) {
     throw new SpreadsheetImportValidationError("Only .xlsx Excel files can be imported.");
   }
 

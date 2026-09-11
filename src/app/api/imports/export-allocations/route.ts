@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { persistExportAllocationImport } from "@/lib/imports/export-allocation-import-persist";
+import { persistExportAllocationImport, EXPORT_IMPORT_ZERO_CREATED_MESSAGE } from "@/lib/imports/export-allocation-import-persist";
 import { bootstrapCurrentUserRole, RbacPermissionError, requireRbacPermission } from "@/lib/rbac/route";
 import {
   createAuthenticatedRouteSupabaseClient,
@@ -59,7 +59,17 @@ export async function POST(request: Request) {
       rows: payload.rows,
     });
 
-    return Response.json({ result }, { status: result.created.length > 0 ? 201 : 200 });
+    if (result.created.length === 0) {
+      return Response.json(
+        {
+          error: EXPORT_IMPORT_ZERO_CREATED_MESSAGE,
+          result,
+        },
+        { status: 422 },
+      );
+    }
+
+    return Response.json({ result }, { status: 201 });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return Response.json({ error: "Invalid export Excel confirm request." }, { status: 400 });
