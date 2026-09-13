@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { completeChat } from "@/lib/ai/openai-client";
+import { VESSEL_OPERATION_NOTES_AI_RULES } from "@/lib/reports/vessel-operation-ai-notes";
 import type { AIReportNarrative, VesselOperationalReportData } from "@/lib/reports/types";
 
 const aiNarrativeSchema = z.object({
@@ -21,6 +22,7 @@ const SYSTEM_INSTRUCTIONS = [
   "Keep the executive summary concise and management-friendly.",
   "Highlight critical exceptions without exaggeration.",
   "Do not generate markdown tables.",
+  VESSEL_OPERATION_NOTES_AI_RULES,
   "Return JSON with these keys only: executiveSummary, operationalAnalysis, recommendations, conclusion.",
 ].join(" ");
 

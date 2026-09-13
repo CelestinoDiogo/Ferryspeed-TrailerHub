@@ -298,6 +298,9 @@ describe("vessel operation report model", () => {
     expect(report.totals.damageReports).toBe(1);
     expect(report.trailers).toHaveLength(2);
     expect(report.trailers.map((trailer) => trailer.trailerNumber)).toEqual(["PRO810", "PRO811"]);
+    expect(report.trailers[0].dischargedAt).toBe("2026-07-25T08:05:00.000Z");
+    expect(report.trailers[1].dischargedAt).toBe("2026-07-25T08:18:00.000Z");
+    expect(report.operation.notes).toBe("Completed with one outstanding trailer.");
     expect(report.trailers[0].photoCount).toBe(1);
     expect(report.trailers[1].damages).toHaveLength(1);
     expect(report.trailers[1].temperatureAlert).toBe(true);

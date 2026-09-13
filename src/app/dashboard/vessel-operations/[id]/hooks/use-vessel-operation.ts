@@ -35,6 +35,7 @@ import {
   isTemperatureOutOfRange,
 } from "@/lib/temperature-tolerance";
 import { saveVesselInspectionPhoto } from "@/lib/vessel-inspection-photos";
+import { saveVesselOperationNotes } from "@/lib/vessel-operational-notes";
 
 export type TrailerFormState = {
   trailerNumber: string;
@@ -140,8 +141,10 @@ export type UseVesselOperationResult = {
   handleUndoCancelled: (trailer: VesselOperationTrailerRecord) => Promise<void>;
   handleUndoNoShow: (trailer: VesselOperationTrailerRecord) => Promise<void>;
   handleSaveInspection: (trailer: VesselOperationTrailerRecord) => Promise<void>;
+  handleSaveOperationalNotes: (notes: string) => Promise<void>;
   handleCompleteOperation: () => Promise<void>;
   reloadOperation: () => Promise<void>;
+  isSavingOperationalNotes: boolean;
 };
 
 const initialTrailerForm: TrailerFormState = {
@@ -305,6 +308,7 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
   const [isSaving, setIsSaving] = useState(false);
   const [actioningTrailerId, setActioningTrailerId] = useState<string | null>(null);
   const [isCompleting, setIsCompleting] = useState(false);
+  const [isSavingOperationalNotes, setIsSavingOperationalNotes] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -1533,6 +1537,28 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
     setBulkTextState(value);
   }, []);
 
+  const handleSaveOperationalNotes = useCallback(async (notes: string) => {
+    if (!operation || isSavingOperationalNotes) {
+      return;
+    }
+
+    setIsSavingOperationalNotes(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      await saveVesselOperationNotes(supabase, operation.id, notes);
+
+      setSuccess("Operational notes saved.");
+      await loadOperation();
+    } catch (saveErr) {
+      console.error("Unable to save operational notes:", saveErr);
+      setError("Unable to save operational notes.");
+    } finally {
+      setIsSavingOperationalNotes(false);
+    }
+  }, [isSavingOperationalNotes, loadOperation, operation]);
+
   const dismissSuccess = useCallback(() => {
     setSuccess(null);
   }, []);
@@ -1574,7 +1600,9 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
     handleUndoCancelled,
     handleUndoNoShow,
     handleSaveInspection,
+    handleSaveOperationalNotes,
     handleCompleteOperation,
     reloadOperation: loadOperation,
+    isSavingOperationalNotes,
   };
 }

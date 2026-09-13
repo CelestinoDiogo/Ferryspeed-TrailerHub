@@ -1,5 +1,6 @@
 import "server-only";
 import { completeChat } from "@/lib/ai/openai-client";
+import { VESSEL_OPERATION_NOTES_AI_RULES } from "@/lib/reports/vessel-operation-ai-notes";
 import type { VesselOperationalReportData, VesselOperationAiReportDraft, VesselOperationAiReportSections } from "@/lib/reports/types";
 import { buildVesselOperationCanonicalReport } from "@/lib/reports/vessel-operation-canonical-report";
 import {
@@ -58,6 +59,7 @@ export async function generateVesselOperationAiSections(data: VesselOperationalR
       "Mention not-discharged trailers by number, damaged trailers by number, and temperature-alert trailers by number.",
       "Use front and rear temperature readings separately.",
       "Avoid exaggerated language.",
+      VESSEL_OPERATION_NOTES_AI_RULES,
       "Return JSON with these keys only: operationOverview, keyStatistics, priorityHandling, inspectionSummary, temperatureCompliance, damageSummary, operationalIssues, alertsGenerated, exportActivity, overallPerformance, recommendations.",
       "Each of those keys must be a non-empty string. Do not return arrays, nulls, or nested objects for section values. recommendations must be one string, not an array.",
     ].join(" "),

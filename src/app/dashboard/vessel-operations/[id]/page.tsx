@@ -51,6 +51,8 @@ function VesselOperationDetailsPageContent() {
     handleUndoCancelled,
     handleUndoNoShow,
     handleCompleteOperation,
+    handleSaveOperationalNotes,
+    isSavingOperationalNotes,
     reloadOperation,
   } = useVesselOperation(operationId);
 
@@ -127,7 +129,11 @@ function VesselOperationDetailsPageContent() {
         ) : null}
 
         <section className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
-          <VesselOperationDetails operation={operation} />
+          <VesselOperationDetails
+            operation={operation}
+            isSavingNotes={isSavingOperationalNotes}
+            onSaveNotes={handleSaveOperationalNotes}
+          />
           {!isReadOnly ? (
             <AddVesselTrailerForm
               editable={editable}

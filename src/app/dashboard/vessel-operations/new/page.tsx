@@ -213,7 +213,10 @@ export default function NewVesselOperationPage() {
             </div>
 
             <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-semibold text-slate-200">Notes</label>
+              <label className="mb-2 block text-sm font-semibold text-slate-200">Operational Notes (optional)</label>
+              <p className="mb-2 text-sm text-slate-400">
+                Add any operational facts, timings or events you want included in the final AI report.
+              </p>
               <textarea
                 rows={4}
                 value={formState.notes}

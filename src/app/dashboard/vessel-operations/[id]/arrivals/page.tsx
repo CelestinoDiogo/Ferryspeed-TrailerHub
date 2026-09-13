@@ -14,10 +14,15 @@ import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
 import { ConfirmReceptionModal } from "../components/confirm-reception-modal";
 import { VesselArrivalTrailerActions } from "../components/vessel-arrival-trailer-actions";
+import { VesselOperationalNotesEditor } from "../components/vessel-operational-notes-editor";
 import { useVesselReception } from "../hooks/use-vessel-reception";
 import { markVesselTrailerDischarged } from "@/lib/operations/mark-vessel-trailer-discharged";
 import { loadVesselArrivalsReportData } from "@/lib/reports/report-data";
 import { supabase } from "@/lib/supabase";
+import {
+  saveVesselOperationNotes,
+  VESSEL_DISCHARGE_NOTES_HELPER,
+} from "@/lib/vessel-operational-notes";
 import {
   canConfirmVesselTrailerReception,
   canStartVesselTrailerInspection,
@@ -174,6 +179,7 @@ function VesselArrivalsPageContent() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [isSavingOperationalNotes, setIsSavingOperationalNotes] = useState(false);
 
   const loadArrivals = useCallback(async () => {
     if (!operationId) {
@@ -456,6 +462,30 @@ function VesselArrivalsPageContent() {
     [loadArrivals, operation],
   );
 
+  const handleSaveOperationalNotes = useCallback(
+    async (notes: string) => {
+      if (!operation || isSavingOperationalNotes) {
+        return;
+      }
+
+      setIsSavingOperationalNotes(true);
+      setError(null);
+      setSuccess(null);
+
+      try {
+        const savedNotes = await saveVesselOperationNotes(supabase, operation.id, notes);
+        setOperation((current) => (current ? { ...current, notes: savedNotes } : current));
+        setSuccess("Operational notes saved.");
+      } catch (saveErr) {
+        console.error("Unable to save operational notes:", saveErr);
+        setError("Unable to save operational notes.");
+      } finally {
+        setIsSavingOperationalNotes(false);
+      }
+    },
+    [isSavingOperationalNotes, operation],
+  );
+
   if (isLoading) {
     return (
       <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(34,211,238,0.16),_transparent_32%),linear-gradient(135deg,_#020617_0%,_#0f172a_55%,_#111827_100%)] px-4 py-6 text-slate-100 sm:px-6 lg:px-8">
@@ -555,6 +585,17 @@ function VesselArrivalsPageContent() {
 
         {error ? <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</div> : null}
         {success ? <SuccessToast message={success} onClose={() => setSuccess(null)} /> : null}
+
+        <section className="rounded-3xl border border-white/10 bg-slate-900/70 p-4 shadow-lg shadow-black/20 backdrop-blur sm:p-5">
+          <VesselOperationalNotesEditor
+            notes={operation.notes}
+            helperText={VESSEL_DISCHARGE_NOTES_HELPER}
+            saveLabel="Save Notes"
+            textareaId="vessel-discharge-operational-notes"
+            isSaving={isSavingOperationalNotes}
+            onSave={handleSaveOperationalNotes}
+          />
+        </section>
 
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
           <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-4"><p className="text-xs uppercase tracking-[0.2em] text-slate-500">Expected</p><p className="mt-2 text-lg font-semibold text-white">{summary.expected}</p></div>

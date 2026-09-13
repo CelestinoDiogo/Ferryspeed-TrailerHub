@@ -1,4 +1,5 @@
 import { selectBoatReportTrailers } from "@/lib/reports/boat-report-trailers";
+import { formatVesselOperationNotesForFallback } from "@/lib/reports/vessel-operation-ai-notes";
 import type { VesselOperationalReportData, VesselOperationAiReportDraft, VesselOperationAiReportSections } from "@/lib/reports/types";
 import { getAcceptedTemperatureRange, getDefaultTemperatureToleranceSettings, isTemperatureOutOfRange } from "@/lib/temperature-tolerance";
 
@@ -167,7 +168,12 @@ const buildOperationOverview = (data: VesselOperationalReportData) => {
   ].filter((item) => item.value);
 
   const details = rows.map((item) => `- ${item.label}: ${item.value}`).join("\n");
-  return `${buildExecutiveSummary(data)}\n\nOperation Details\n${details}`;
+  const operatorNotes = formatVesselOperationNotesForFallback(data.operation.notes);
+  if (!operatorNotes) {
+    return `${buildExecutiveSummary(data)}\n\nOperation Details\n${details}`;
+  }
+
+  return `${buildExecutiveSummary(data)}\n\nOperation Details\n${details}\n\nOperational Notes\n${operatorNotes}`;
 };
 
 const formatPercent = (value: number | null) => {
