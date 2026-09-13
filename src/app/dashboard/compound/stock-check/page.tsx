@@ -9,6 +9,13 @@ import { EmptyState } from "@/components/layout/empty-state";
 import { LoadingState } from "@/components/layout/loading-state";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatCard } from "@/components/layout/stat-card";
+import { PrintButton } from "@/components/print/print-button";
+import { PrintFilters } from "@/components/print/print-filters";
+import { PrintFooter } from "@/components/print/print-footer";
+import { PrintHeader } from "@/components/print/print-header";
+import { PrintReportLayout } from "@/components/print/print-report-layout";
+import { PrintSummary } from "@/components/print/print-summary";
+import { PrintTable } from "@/components/print/print-table";
 import { StockCheckUnexpectedDialog } from "@/components/stock-check/stock-check-unexpected-dialog";
 import { supabase } from "@/lib/supabase";
 import { createTrailerActivity } from "@/lib/trailer-activity";
@@ -21,6 +28,20 @@ import {
   shouldOfferStartStockCheck,
   syncOpenStockCheckExpectedStock,
 } from "@/lib/compound-stock-check-expected";
+import {
+  STOCK_CHECK_WORKING_FILTER_LABELS,
+  STOCK_CHECK_WORKING_FILTER_OPTIONS,
+  buildStockCheckPrintRows,
+  extractStockCheckTrailerPrefix,
+  filterStockCheckWorkingItems,
+  loadStockCheckTrailerPrintDetails,
+  selectStockCheckPrintItems,
+  stockCheckPrintTitle,
+  stockCheckWorkingFilterForKpi,
+  type StockCheckPrintKind,
+  type StockCheckTrailerPrintDetails,
+  type StockCheckWorkingFilter,
+} from "@/lib/compound-stock-check-filters";
 import { CLOSE_STOCK_CHECK_CONFIRMATION, COMPLETE_STOCK_CHECK_CONFIRMATION } from "@/lib/compound-stock-check-session";
 import { syncTrailerCurrentOperationalState } from "@/lib/operations/trailer-current-state";
 import {
@@ -201,21 +222,6 @@ const normalizePositionDisplay = (value?: string | null) => {
   const normalized = value?.trim().toUpperCase();
   return normalized && normalized.length > 0 ? normalized : "-";
 };
-
-const extractTrailerPrefix = (value?: string | null) => {
-  const normalized = normalizeTrailerNumber(value ?? "");
-  if (!normalized) {
-    return "";
-  }
-
-  const match = normalized.match(/^[A-Z]+/);
-  return match?.[0] ?? "";
-};
-
-const trailerNaturalCollator = new Intl.Collator(undefined, {
-  numeric: true,
-  sensitivity: "base",
-});
 
 const isPositionResolved = (item: StockCheckItem) => {
   const discrepancy = item.discrepancy_type?.trim().toLowerCase() ?? "";
@@ -440,6 +446,12 @@ export default function CompoundStockCheckPage() {
   const [pendingPositionChange, setPendingPositionChange] = useState<PendingPositionChange | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [prefixFilter, setPrefixFilter] = useState<string>("all");
+  const [workingFilter, setWorkingFilter] = useState<StockCheckWorkingFilter>("all");
+  const [printKind, setPrintKind] = useState<StockCheckPrintKind>("current");
+  const [printRequestId, setPrintRequestId] = useState(0);
+  const [trailerPrintDetails, setTrailerPrintDetails] = useState<Map<string, StockCheckTrailerPrintDetails>>(
+    () => new Map(),
+  );
   const [isCancelling, setIsCancelling] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
   const [unexpectedDialogOpen, setUnexpectedDialogOpen] = useState(false);
@@ -569,6 +581,34 @@ export default function CompoundStockCheckPage() {
       window.clearTimeout(timeoutId);
     };
   }, [scanNotice]);
+
+  useEffect(() => {
+    setWorkingFilter("all");
+    setSearchTerm("");
+    setPrefixFilter("all");
+    setPrintKind("current");
+  }, [openStockCheck?.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void loadStockCheckTrailerPrintDetails(
+      supabase,
+      items.map((item) => item.trailer_id),
+    )
+      .then((details) => {
+        if (!cancelled) {
+          setTrailerPrintDetails(details);
+        }
+      })
+      .catch((error) => {
+        console.error("Unable to load Stock Check trailer details for print:", error);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [items]);
 
   useEffect(() => {
     if (!highlightedItemId) {
@@ -1406,7 +1446,7 @@ export default function CompoundStockCheckPage() {
   const prefixOptions = useMemo(() => {
     const prefixes = new Set<string>();
     items.forEach((item) => {
-      const prefix = extractTrailerPrefix(item.trailer_number);
+      const prefix = extractStockCheckTrailerPrefix(item.trailer_number);
       if (prefix) {
         prefixes.add(prefix);
       }
@@ -1420,51 +1460,72 @@ export default function CompoundStockCheckPage() {
     ];
   }, [items]);
 
-  const filteredSortedItems = useMemo(() => {
-    const normalizedSearch = searchTerm.trim().toUpperCase();
-    const workingItems =
-      openStockCheck?.status === "in_progress" ? items.filter(isVisibleOpenStockCheckWorkingItem) : items;
+  const workingItems = useMemo(
+    () => (openStockCheck?.status === "in_progress" ? items.filter(isVisibleOpenStockCheckWorkingItem) : items),
+    [items, openStockCheck?.status],
+  );
 
-    const filtered = workingItems.filter((item) => {
-      if (prefixFilter !== "all") {
-        const itemPrefix = extractTrailerPrefix(item.trailer_number);
-        if (itemPrefix !== prefixFilter) {
-          return false;
+  const filteredSortedItems = useMemo(
+    () =>
+      filterStockCheckWorkingItems(workingItems, {
+        statusFilter: workingFilter,
+        searchTerm,
+        prefixFilter,
+      }),
+    [prefixFilter, searchTerm, workingFilter, workingItems],
+  );
+
+  const missingPrintItems = useMemo(
+    () =>
+      selectStockCheckPrintItems(workingItems, {
+        printKind: "missing",
+        statusFilter: workingFilter,
+      }),
+    [workingFilter, workingItems],
+  );
+
+  const currentPrintItems = useMemo(
+    () =>
+      selectStockCheckPrintItems(workingItems, {
+        printKind: "current",
+        statusFilter: workingFilter,
+        searchTerm,
+        prefixFilter,
+      }),
+    [prefixFilter, searchTerm, workingFilter, workingItems],
+  );
+
+  const activePrintItems = printKind === "missing" ? missingPrintItems : currentPrintItems;
+  const printRows = useMemo(
+    () => buildStockCheckPrintRows(activePrintItems, trailerPrintDetails),
+    [activePrintItems, trailerPrintDetails],
+  );
+  const printedAt = formatDateTime(new Date().toISOString());
+
+  const requestStockCheckPrint = (kind: StockCheckPrintKind) => {
+    setPrintKind(kind);
+    setPrintRequestId((current) => current + 1);
+  };
+
+  useEffect(() => {
+    if (printRequestId === 0) {
+      return;
+    }
+
+    const frame = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const printRoot = document.getElementById("print-report-root");
+        if (!printRoot || printRoot.childElementCount === 0) {
+          window.alert("Print report is not ready yet. Please try again.");
+          return;
         }
-      }
 
-      if (!normalizedSearch) {
-        return true;
-      }
-
-      const haystack = [
-        item.trailer_number,
-        formatStockCheckExpectedPosition(item.expected_position),
-        item.expected_position,
-        item.actual_position,
-        item.system_operational_status,
-        item.system_load_status,
-      ]
-        .filter(Boolean)
-        .map((value) => normalizeTrailerNumber(value ?? ""))
-        .join(" ");
-
-      return haystack.includes(normalizedSearch);
+        window.print();
+      });
     });
 
-    return [...filtered].sort((left, right) => {
-      const leftPosition = formatStockCheckExpectedPosition(left.expected_position);
-      const rightPosition = formatStockCheckExpectedPosition(right.expected_position);
-      if (leftPosition !== rightPosition) {
-        return trailerNaturalCollator.compare(leftPosition, rightPosition);
-      }
-
-      return trailerNaturalCollator.compare(
-        normalizeTrailerNumber(left.trailer_number ?? ""),
-        normalizeTrailerNumber(right.trailer_number ?? ""),
-      );
-    });
-  }, [items, openStockCheck?.status, prefixFilter, searchTerm]);
+    return () => window.cancelAnimationFrame(frame);
+  }, [printRequestId]);
 
   const stats = useMemo(() => {
     const expected = openStockCheck?.expected_total ?? 0;
@@ -1700,10 +1761,37 @@ export default function CompoundStockCheckPage() {
           <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatCard label="Expected" value={String(stats.expected)} />
             <StatCard label="Checked" value={String(stats.checked)} />
-            <StatCard label="Found" value={String(stats.found)} />
-            <StatCard label="Remaining" value={String(stats.remaining)} />
-            <StatCard label="Missing" value={String(stats.missing)} />
-            <StatCard label="Unexpected" value={String(stats.unexpected)} />
+            <StatCard
+              label="Found"
+              value={String(stats.found)}
+              detail="Present / Confirmed"
+              selected={workingFilter === "present"}
+              onSelect={() => setWorkingFilter(stockCheckWorkingFilterForKpi("found"))}
+              accentClassName={workingFilter === "present" ? "from-emerald-500 to-emerald-400" : "from-cyan-400/24 to-emerald-400/8"}
+            />
+            <StatCard
+              label="Remaining"
+              value={String(stats.remaining)}
+              detail="Pending Check"
+              selected={workingFilter === "pending"}
+              onSelect={() => setWorkingFilter(stockCheckWorkingFilterForKpi("remaining"))}
+            />
+            <StatCard
+              label="Missing"
+              value={String(stats.missing)}
+              detail="Not Found — tap to filter"
+              selected={workingFilter === "not_found"}
+              onSelect={() => setWorkingFilter(stockCheckWorkingFilterForKpi("missing"))}
+              accentClassName="from-rose-500 to-rose-400"
+            />
+            <StatCard
+              label="Unexpected"
+              value={String(stats.unexpected)}
+              detail="Extra trailer"
+              selected={workingFilter === "unexpected"}
+              onSelect={() => setWorkingFilter(stockCheckWorkingFilterForKpi("unexpected"))}
+              accentClassName="from-amber-500 to-amber-400"
+            />
             <StatCard label="Position Mismatch" value={String(stats.wrongPosition)} />
             <StatCard label="Status Mismatch" value={String(stats.wrongStatus)} />
             <StatCard label="Resolved" value={String(stats.resolved)} />
@@ -1824,6 +1912,40 @@ export default function CompoundStockCheckPage() {
               <h2 className="text-lg font-semibold text-slate-950">Expected Trailers</h2>
               <p className="mt-1 text-sm text-slate-500">Expected trailers currently in compound using operational stock check rules.</p>
 
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                {STOCK_CHECK_WORKING_FILTER_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={workingFilter === option.value}
+                    onClick={() => setWorkingFilter(option.value)}
+                    className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
+                      workingFilter === option.value
+                        ? option.value === "not_found"
+                          ? "bg-rose-700 text-white"
+                          : "bg-slate-900 text-white"
+                        : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+                <div className="ml-auto flex flex-wrap gap-2">
+                  <PrintButton
+                    label="Print Missing Trailers"
+                    disabled={missingPrintItems.length === 0}
+                    className="!border-rose-700 !bg-rose-700 !text-white hover:!bg-rose-600"
+                    onPrint={() => requestStockCheckPrint("missing")}
+                  />
+                  <PrintButton
+                    label="Print Current List"
+                    disabled={filteredSortedItems.length === 0}
+                    className="!border-slate-200 !bg-white !text-slate-800 hover:!bg-slate-50"
+                    onPrint={() => requestStockCheckPrint("current")}
+                  />
+                </div>
+              </div>
+
               <div className="mt-4 grid gap-3 md:grid-cols-[1fr_16rem_auto] md:items-end">
                 <label className="text-sm font-semibold text-slate-900" htmlFor="stockCheckSearch">
                   Search
@@ -1852,11 +1974,17 @@ export default function CompoundStockCheckPage() {
                   </select>
                 </label>
 
-                <p className="text-sm font-semibold text-slate-700">{filteredSortedItems.length} shown</p>
+                <p className="text-sm font-semibold text-slate-700">
+                  {filteredSortedItems.length} shown · {STOCK_CHECK_WORKING_FILTER_LABELS[workingFilter]}
+                </p>
               </div>
 
               {filteredSortedItems.length === 0 ? (
-                <p className="mt-4 text-sm text-slate-500">No expected trailers were loaded for this stock check.</p>
+                <p className="mt-4 text-sm text-slate-500">
+                  {workingFilter === "all" && !searchTerm.trim() && prefixFilter === "all"
+                    ? "No expected trailers were loaded for this stock check."
+                    : "No trailers match the current Stock Check filter."}
+                </p>
               ) : (
                 <div className="mt-4 overflow-x-auto">
                   <table className="min-w-full text-left text-sm text-slate-700">
@@ -2259,6 +2387,61 @@ export default function CompoundStockCheckPage() {
             </div>
           </AppCard>
         </div>
+      ) : null}
+
+      {showWorkingSurface && openStockCheck ? (
+        <PrintReportLayout orientation="landscape" className="print-yard-search">
+          <PrintHeader
+            title={stockCheckPrintTitle(printKind, workingFilter)}
+            subtitle={`Stock Check started ${formatDateTime(openStockCheck.started_at)}`}
+            printedAt={printedAt}
+            totalRecords={printRows.length}
+          >
+            <PrintFilters
+              items={[
+                { label: "Stock Check started", value: formatDateTime(openStockCheck.started_at) },
+                { label: "Printed", value: printedAt },
+                {
+                  label: printKind === "missing" ? "List" : "Filter",
+                  value: printKind === "missing" ? "Not Found" : STOCK_CHECK_WORKING_FILTER_LABELS[workingFilter],
+                },
+                ...(printKind === "current" && searchTerm.trim()
+                  ? [{ label: "Search", value: searchTerm.trim().toUpperCase() }]
+                  : []),
+                ...(printKind === "current" && prefixFilter !== "all"
+                  ? [{ label: "Prefix", value: prefixFilter }]
+                  : []),
+              ]}
+            />
+          </PrintHeader>
+          <PrintSummary
+            items={[
+              {
+                label: printKind === "missing" ? "Total Not Found" : `Total ${STOCK_CHECK_WORKING_FILTER_LABELS[workingFilter]}`,
+                value: printRows.length,
+              },
+            ]}
+          />
+          <PrintTable
+            rows={printRows}
+            columns={[
+              {
+                key: "tick",
+                header: "Search / Tick",
+                className: "print-tick-cell",
+                render: () => <span className="print-tick-box" aria-hidden="true" />,
+              },
+              { key: "trailer", header: "Trailer Number", className: "print-trailer-cell", render: (row) => row.trailerNumber },
+              { key: "position", header: "Expected Position", className: "print-position-cell", render: (row) => row.expectedPosition },
+              { key: "load", header: "Empty / Loaded", className: "print-load-cell", render: (row) => row.emptyLoaded },
+              { key: "customer", header: "Customer", render: (row) => row.customer },
+              { key: "consignee", header: "Consignee", render: (row) => row.consignee },
+              { key: "container", header: "Container Number", render: (row) => row.containerNumber },
+              { key: "notes", header: "Notes", className: "print-notes-cell", render: (row) => row.notes },
+            ]}
+          />
+          <PrintFooter generatedAt={printedAt} />
+        </PrintReportLayout>
       ) : null}
 
       {openStockCheck ? (

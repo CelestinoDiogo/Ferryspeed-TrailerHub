@@ -353,4 +353,49 @@
     font-size: 10px !important;
     color: #64748b !important;
   }
+
+  #print-report-root.print-yard-search table {
+    table-layout: fixed !important;
+  }
+
+  #print-report-root.print-yard-search th,
+  #print-report-root.print-yard-search td {
+    font-size: 10px !important;
+    padding-top: 12px !important;
+    padding-bottom: 12px !important;
+  }
+
+  #print-report-root.print-yard-search .print-tick-cell {
+    width: 3.2rem !important;
+    min-width: 3.2rem !important;
+    text-align: center !important;
+    vertical-align: middle !important;
+  }
+
+  #print-report-root.print-yard-search .print-trailer-cell {
+    width: 12% !important;
+  }
+
+  #print-report-root.print-yard-search .print-position-cell {
+    width: 11% !important;
+  }
+
+  #print-report-root.print-yard-search .print-load-cell {
+    width: 9% !important;
+  }
+
+  #print-report-root.print-yard-search .print-notes-cell {
+    width: 22% !important;
+    min-width: 8.5rem !important;
+    min-height: 2.4rem !important;
+  }
+}
+
+.print-tick-box {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid #0f172a;
+  border-radius: 2px;
+  vertical-align: middle;
 }
