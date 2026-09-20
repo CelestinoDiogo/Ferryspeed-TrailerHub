@@ -146,6 +146,68 @@ export const isUnexpectedStockCheckFinding = (
   item: Pick<StockCheckItem, "expected_in_compound" | "physically_present">,
 ) => item.expected_in_compound === false && item.physically_present === true;
 
+export const STOCK_CHECK_INVESTIGATION_RESULTS = ["found", "not_found", "unexpected", "pending"] as const;
+export type StockCheckInvestigationResult = (typeof STOCK_CHECK_INVESTIGATION_RESULTS)[number];
+
+export const STOCK_CHECK_INVESTIGATION_RESULT_LABELS: Record<StockCheckInvestigationResult, string> = {
+  found: "Found",
+  not_found: "Not Found",
+  unexpected: "Unexpected",
+  pending: "Pending Check",
+};
+
+type StockCheckInvestigationItem = Parameters<typeof classifyStockCheckObservation>[0];
+
+export const getStockCheckInvestigationResult = (
+  item: StockCheckInvestigationItem,
+): StockCheckInvestigationResult | null => {
+  const classification = classifyStockCheckObservation(item);
+  if (classification.unexpected) {
+    return "unexpected";
+  }
+  if (classification.missing) {
+    return "not_found";
+  }
+  if (item.expected_in_compound === true && classification.present) {
+    return "found";
+  }
+  if (item.expected_in_compound === true && item.physically_present === null) {
+    return "pending";
+  }
+  return null;
+};
+
+export const formatStockCheckInvestigationResultLabel = (item: StockCheckInvestigationItem) => {
+  const result = getStockCheckInvestigationResult(item);
+  return result ? STOCK_CHECK_INVESTIGATION_RESULT_LABELS[result] : "-";
+};
+
+export const stockCheckInvestigationResultBadgeClassName = (result: StockCheckInvestigationResult | null) => {
+  if (result === "found") {
+    return "border-emerald-200 bg-emerald-50 text-emerald-800";
+  }
+  if (result === "not_found") {
+    return "border-rose-300 bg-rose-100 text-rose-900";
+  }
+  if (result === "unexpected") {
+    return "border-amber-300 bg-amber-100 text-amber-950";
+  }
+  return "border-slate-200 bg-slate-100 text-slate-700";
+};
+
+export const stockCheckInvestigationRowClassName = (result: StockCheckInvestigationResult | null) => {
+  if (result === "not_found") {
+    return "bg-rose-50/90";
+  }
+  if (result === "unexpected") {
+    return "bg-amber-50";
+  }
+  if (result === "found") {
+    return "bg-emerald-50/50";
+  }
+  return "";
+};
+
 export const isResolvedStockCheckItem = (item: Pick<StockCheckItem, "resolution_status">) =>
   normalizeText(item.resolution_status) === "resolved";
 
@@ -246,7 +308,7 @@ export const describeStockCheckDiscrepancy = (
     return finding.unknownTrailer ? "Unknown / Unexpected" : "Unexpected";
   }
   if (classification.missing) {
-    return "Missing";
+    return "Not Found";
   }
   if (classification.positionMismatch) {
     return "Position Mismatch";

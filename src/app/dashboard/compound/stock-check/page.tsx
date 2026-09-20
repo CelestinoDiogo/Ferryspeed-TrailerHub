@@ -31,11 +31,15 @@ import {
 import {
   STOCK_CHECK_WORKING_FILTER_LABELS,
   STOCK_CHECK_WORKING_FILTER_OPTIONS,
+  buildStockCheckInvestigationSummary,
   buildStockCheckPrintRows,
+  countStockCheckWorkingFilters,
   extractStockCheckTrailerPrefix,
   filterStockCheckWorkingItems,
+  formatStockCheckWorkingFilterOptionLabel,
   loadStockCheckTrailerPrintDetails,
   selectStockCheckPrintItems,
+  stockCheckPrintButtonLabel,
   stockCheckPrintTitle,
   stockCheckWorkingFilterForKpi,
   type StockCheckPrintKind,
@@ -53,6 +57,8 @@ import {
 import {
   formatDateTime,
   formatStatusLabel,
+  formatStockCheckInvestigationResultLabel,
+  getStockCheckInvestigationResult,
   isOpenStockCheckStatus,
   isStockCheckFromPriorOperationalDay,
   isStockCheckDiscrepancyItem,
@@ -61,7 +67,8 @@ import {
   sanitizeStockCheckRpcError,
   shouldPromptResumeOrCloseOpenSession,
   stockCheckEndedAt,
-  toCheckStatus,
+  stockCheckInvestigationResultBadgeClassName,
+  stockCheckInvestigationRowClassName,
   type StockCheck,
   type StockCheckItem,
 } from "@/lib/compound-stock-check";
@@ -148,34 +155,6 @@ const getStatusBadgeClassName = (status?: string | null) => {
   }
 
   return "border-slate-200 bg-slate-100 text-slate-700";
-};
-
-const getCheckStatusBadgeClassName = (value: boolean | null) => {
-  const status = toCheckStatus(value);
-
-  if (status === "present") {
-    return "border-emerald-200 bg-emerald-50 text-emerald-800";
-  }
-
-  if (status === "missing") {
-    return "border-rose-200 bg-rose-50 text-rose-800";
-  }
-
-  return "border-slate-200 bg-slate-100 text-slate-700";
-};
-
-const getCheckStatusLabel = (value: boolean | null) => {
-  const status = toCheckStatus(value);
-
-  if (status === "present") {
-    return "Present";
-  }
-
-  if (status === "missing") {
-    return "Missing";
-  }
-
-  return "Unchecked";
 };
 
 const getLoadStatusValue = (value?: string | null): TrailerLoadStatus | null => {
@@ -460,6 +439,7 @@ export default function CompoundStockCheckPage() {
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const tableRowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
   const workingOpenSessionRef = useRef(false);
+  const viewedStockCheckIdRef = useRef<string | null>(null);
 
   const showScanNotice = useCallback((message: string, tone: ScanNoticeTone) => {
     setScanNotice(message);
@@ -480,6 +460,13 @@ export default function CompoundStockCheckPage() {
       throw itemError;
     }
 
+    if (viewedStockCheckIdRef.current !== stockCheck.id) {
+      viewedStockCheckIdRef.current = stockCheck.id;
+      setWorkingFilter("all");
+      setSearchTerm("");
+      setPrefixFilter("all");
+      setPrintKind("current");
+    }
     setOpenStockCheck(stockCheck);
     setItems(itemData ?? []);
     setRemainingTotal(Math.max((stockCheck.expected_total ?? 0) - (stockCheck.checked_total ?? 0), 0));
@@ -528,6 +515,13 @@ export default function CompoundStockCheckPage() {
       await loadRecentStockChecks();
 
       if (openData) {
+        if (viewedStockCheckIdRef.current !== openData.id) {
+          viewedStockCheckIdRef.current = openData.id;
+          setWorkingFilter("all");
+          setSearchTerm("");
+          setPrefixFilter("all");
+          setPrintKind("current");
+        }
         setOpenStockCheck(openData);
         if (workingOpenSessionRef.current) {
           const synced = await syncOpenStockCheckExpectedStock(supabase, openData);
@@ -542,6 +536,13 @@ export default function CompoundStockCheckPage() {
 
       workingOpenSessionRef.current = false;
       setIsWorkingOpenSession(false);
+      if (viewedStockCheckIdRef.current !== null) {
+        viewedStockCheckIdRef.current = null;
+        setWorkingFilter("all");
+        setSearchTerm("");
+        setPrefixFilter("all");
+        setPrintKind("current");
+      }
       setOpenStockCheck(null);
       setItems([]);
       setRemainingTotal(null);
@@ -581,13 +582,6 @@ export default function CompoundStockCheckPage() {
       window.clearTimeout(timeoutId);
     };
   }, [scanNotice]);
-
-  useEffect(() => {
-    setWorkingFilter("all");
-    setSearchTerm("");
-    setPrefixFilter("all");
-    setPrintKind("current");
-  }, [openStockCheck?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1465,6 +1459,9 @@ export default function CompoundStockCheckPage() {
     [items, openStockCheck?.status],
   );
 
+  const workingFilterCounts = useMemo(() => countStockCheckWorkingFilters(workingItems), [workingItems]);
+  const investigationSummary = useMemo(() => buildStockCheckInvestigationSummary(workingItems), [workingItems]);
+
   const filteredSortedItems = useMemo(
     () =>
       filterStockCheckWorkingItems(workingItems, {
@@ -1530,10 +1527,7 @@ export default function CompoundStockCheckPage() {
   const stats = useMemo(() => {
     const expected = openStockCheck?.expected_total ?? 0;
     const checked = openStockCheck?.checked_total ?? 0;
-    const found = openStockCheck?.present_total ?? 0;
     const remaining = Math.max(remainingTotal ?? expected - checked, 0);
-    const missing = openStockCheck?.missing_total ?? 0;
-    const unexpected = openStockCheck?.unexpected_total ?? 0;
     const wrongPosition = openStockCheck?.wrong_position_total ?? 0;
     const wrongStatus = openStockCheck?.wrong_status_total ?? 0;
 
@@ -1541,10 +1535,7 @@ export default function CompoundStockCheckPage() {
     return {
       expected,
       checked,
-      found,
       remaining,
-      missing,
-      unexpected,
       wrongPosition,
       wrongStatus,
       resolved: resolution.resolved_total,
@@ -1699,7 +1690,7 @@ export default function CompoundStockCheckPage() {
                         <th className="px-2 py-3 font-semibold">Expected</th>
                         <th className="px-2 py-3 font-semibold">Checked</th>
                         <th className="px-2 py-3 font-semibold">Found</th>
-                        <th className="px-2 py-3 font-semibold">Missing</th>
+                        <th className="px-2 py-3 font-semibold">Not Found</th>
                         <th className="px-2 py-3 font-semibold">Unexpected</th>
                         <th className="px-2 py-3 font-semibold">Position</th>
                         <th className="px-2 py-3 font-semibold">Status Mismatch</th>
@@ -1759,12 +1750,12 @@ export default function CompoundStockCheckPage() {
       {!isLoading && showWorkingSurface && openStockCheck ? (
         <>
           <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard label="Expected" value={String(stats.expected)} />
+            <StatCard label="Expected" value={String(investigationSummary.expected || stats.expected)} />
             <StatCard label="Checked" value={String(stats.checked)} />
             <StatCard
               label="Found"
-              value={String(stats.found)}
-              detail="Present / Confirmed"
+              value={String(investigationSummary.found)}
+              detail="Expected and confirmed"
               selected={workingFilter === "present"}
               onSelect={() => setWorkingFilter(stockCheckWorkingFilterForKpi("found"))}
               accentClassName={workingFilter === "present" ? "from-emerald-500 to-emerald-400" : "from-cyan-400/24 to-emerald-400/8"}
@@ -1777,17 +1768,17 @@ export default function CompoundStockCheckPage() {
               onSelect={() => setWorkingFilter(stockCheckWorkingFilterForKpi("remaining"))}
             />
             <StatCard
-              label="Missing"
-              value={String(stats.missing)}
-              detail="Not Found — tap to filter"
+              label="Not Found"
+              value={String(investigationSummary.notFound)}
+              detail="Expected but not confirmed"
               selected={workingFilter === "not_found"}
               onSelect={() => setWorkingFilter(stockCheckWorkingFilterForKpi("missing"))}
               accentClassName="from-rose-500 to-rose-400"
             />
             <StatCard
               label="Unexpected"
-              value={String(stats.unexpected)}
-              detail="Extra trailer"
+              value={String(investigationSummary.unexpected)}
+              detail="Found but not expected"
               selected={workingFilter === "unexpected"}
               onSelect={() => setWorkingFilter(stockCheckWorkingFilterForKpi("unexpected"))}
               accentClassName="from-amber-500 to-amber-400"
@@ -1923,11 +1914,13 @@ export default function CompoundStockCheckPage() {
                       workingFilter === option.value
                         ? option.value === "not_found"
                           ? "bg-rose-700 text-white"
-                          : "bg-slate-900 text-white"
+                          : option.value === "unexpected"
+                            ? "bg-amber-600 text-white"
+                            : "bg-slate-900 text-white"
                         : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
                     }`}
                   >
-                    {option.label}
+                    {formatStockCheckWorkingFilterOptionLabel(option.value, workingFilterCounts[option.value])}
                   </button>
                 ))}
                 <div className="ml-auto flex flex-wrap gap-2">
@@ -1938,9 +1931,9 @@ export default function CompoundStockCheckPage() {
                     onPrint={() => requestStockCheckPrint("missing")}
                   />
                   <PrintButton
-                    label="Print Current List"
+                    label={stockCheckPrintButtonLabel(workingFilter)}
                     disabled={filteredSortedItems.length === 0}
-                    className="!border-slate-200 !bg-white !text-slate-800 hover:!bg-slate-50"
+                    className="!border-cyan-700 !bg-cyan-700 !text-white hover:!bg-cyan-600"
                     onPrint={() => requestStockCheckPrint("current")}
                   />
                 </div>
@@ -1990,23 +1983,30 @@ export default function CompoundStockCheckPage() {
                   <table className="min-w-full text-left text-sm text-slate-700">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs uppercase tracking-[0.2em] text-slate-500">
-                        <th className="px-2 py-3 font-semibold">Trailer</th>
-                        <th className="px-2 py-3 font-semibold">Expected Position</th>
+                        <th className="px-2 py-3 font-semibold">Trailer Number</th>
+                        <th className="px-2 py-3 font-semibold">Compound Position</th>
                         <th className="px-2 py-3 font-semibold">Load Status</th>
+                        <th className="px-2 py-3 font-semibold">Trailer Type</th>
+                        <th className="px-2 py-3 font-semibold">Customer / Consignee</th>
                         <th className="px-2 py-3 font-semibold">Operational Status</th>
-                        <th className="px-2 py-3 font-semibold">Check Status</th>
+                        <th className="px-2 py-3 font-semibold">Result</th>
+                        <th className="px-2 py-3 font-semibold">Time Checked</th>
                         <th className="px-2 py-3 font-semibold">Action</th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredSortedItems.map((item) => {
                         const normalizedItemTrailer = normalizeTrailerNumber(item.trailer_number ?? "");
+                        const investigationResult = getStockCheckInvestigationResult(item);
                         const isPresent = item.physically_present === true;
                         const isMissing = item.physically_present === false;
                         const isCurrentAction = isMarking && activeMarkingTrailer === normalizedItemTrailer;
                         const isHighlighted = highlightedItemId === item.id;
-
                         const canChangePosition = canChangeStockCheckPosition(item);
+                        const trailerDetails = item.trailer_id ? trailerPrintDetails.get(item.trailer_id) : undefined;
+                        const customerLabel = trailerDetails?.customer?.trim() || "-";
+                        const consigneeLabel = trailerDetails?.consignee?.trim() || "";
+                        const trailerTypeLabel = trailerDetails?.trailer_type?.trim() || "-";
 
                         return (
                         <tr
@@ -2015,9 +2015,11 @@ export default function CompoundStockCheckPage() {
                           ref={(element) => {
                             tableRowRefs.current[item.id] = element;
                           }}
-                          className={`border-b border-slate-100 align-top transition-colors last:border-b-0 ${
-                            isPresent ? "bg-emerald-50/60" : isMissing ? "bg-rose-50/50" : ""
-                          } ${isHighlighted ? "ring-2 ring-emerald-300" : ""}`}
+                          className={`border-b border-slate-100 align-top transition-colors last:border-b-0 ${stockCheckInvestigationRowClassName(investigationResult)} ${
+                            investigationResult === "not_found" ? "border-l-4 border-l-rose-600" : ""
+                          } ${investigationResult === "unexpected" ? "border-l-4 border-l-amber-500" : ""} ${
+                            isHighlighted ? "ring-2 ring-emerald-300" : ""
+                          }`}
                         >
                           <td className="px-2 py-3 font-semibold text-slate-900">{item.trailer_number ?? "-"}</td>
                           <td className="px-2 py-3">
@@ -2062,24 +2064,20 @@ export default function CompoundStockCheckPage() {
                               ) : null}
                             </div>
                           </td>
+                          <td className="px-2 py-3">{trailerTypeLabel}</td>
+                          <td className="px-2 py-3">
+                            <div className="font-medium text-slate-900">{customerLabel}</div>
+                            {consigneeLabel ? <div className="mt-1 text-xs text-slate-500">{consigneeLabel}</div> : null}
+                          </td>
                           <td className="px-2 py-3">{formatStatusLabel(item.system_operational_status)}</td>
                           <td className="px-2 py-3">
-                            <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${getCheckStatusBadgeClassName(item.physically_present)}`}>
-                              {getCheckStatusLabel(item.physically_present)}
+                            <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${stockCheckInvestigationResultBadgeClassName(investigationResult)}`}>
+                              {formatStockCheckInvestigationResultLabel(item)}
                             </span>
                           </td>
+                          <td className="px-2 py-3">{formatDateTime(item.checked_at)}</td>
                           <td className="px-2 py-3">
                             <div className="flex flex-wrap items-center gap-2">
-                              {isPresent ? (
-                                <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                                  Found
-                                </span>
-                              ) : null}
-                              {isMissing ? (
-                                <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800">
-                                  Missing
-                                </span>
-                              ) : null}
                               {!isPresent ? (
                                 <button
                                   type="button"
@@ -2393,14 +2391,14 @@ export default function CompoundStockCheckPage() {
         <PrintReportLayout orientation="landscape" className="print-yard-search">
           <PrintHeader
             title={stockCheckPrintTitle(printKind, workingFilter)}
-            subtitle={`Stock Check started ${formatDateTime(openStockCheck.started_at)}`}
+            subtitle={`Stock Check date ${formatDateTime(openStockCheck.started_at)}`}
             printedAt={printedAt}
             totalRecords={printRows.length}
           >
             <PrintFilters
               items={[
-                { label: "Stock Check started", value: formatDateTime(openStockCheck.started_at) },
-                { label: "Printed", value: printedAt },
+                { label: "Stock Check date", value: formatDateTime(openStockCheck.started_at) },
+                { label: "Generated", value: printedAt },
                 {
                   label: printKind === "missing" ? "List" : "Filter",
                   value: printKind === "missing" ? "Not Found" : STOCK_CHECK_WORKING_FILTER_LABELS[workingFilter],
@@ -2416,8 +2414,12 @@ export default function CompoundStockCheckPage() {
           </PrintHeader>
           <PrintSummary
             items={[
+              { label: "Expected", value: investigationSummary.expected },
+              { label: "Found", value: investigationSummary.found },
+              { label: "Not Found", value: investigationSummary.notFound },
+              { label: "Unexpected", value: investigationSummary.unexpected },
               {
-                label: printKind === "missing" ? "Total Not Found" : `Total ${STOCK_CHECK_WORKING_FILTER_LABELS[workingFilter]}`,
+                label: printKind === "missing" ? "Printed Not Found" : `Printed ${STOCK_CHECK_WORKING_FILTER_LABELS[workingFilter]}`,
                 value: printRows.length,
               },
             ]}
@@ -2432,11 +2434,12 @@ export default function CompoundStockCheckPage() {
                 render: () => <span className="print-tick-box" aria-hidden="true" />,
               },
               { key: "trailer", header: "Trailer Number", className: "print-trailer-cell", render: (row) => row.trailerNumber },
-              { key: "position", header: "Expected Position", className: "print-position-cell", render: (row) => row.expectedPosition },
+              { key: "position", header: "Compound Position", className: "print-position-cell", render: (row) => row.expectedPosition },
               { key: "load", header: "Empty / Loaded", className: "print-load-cell", render: (row) => row.emptyLoaded },
+              { key: "type", header: "Trailer Type", render: (row) => row.trailerType },
               { key: "customer", header: "Customer", render: (row) => row.customer },
               { key: "consignee", header: "Consignee", render: (row) => row.consignee },
-              { key: "container", header: "Container Number", render: (row) => row.containerNumber },
+              { key: "result", header: "Result", render: (row) => row.result },
               { key: "notes", header: "Notes", className: "print-notes-cell", render: (row) => row.notes },
             ]}
           />

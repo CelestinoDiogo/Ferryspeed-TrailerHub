@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  formatStockCheckInvestigationResultLabel,
   formatStockCheckPhysicalLoadLabel,
   normalizeTrailerNumber,
   parseStockCheckFindingNotes,
@@ -15,9 +16,9 @@ export type StockCheckWorkingFilter = (typeof STOCK_CHECK_WORKING_FILTERS)[numbe
 export const STOCK_CHECK_WORKING_FILTER_LABELS: Record<StockCheckWorkingFilter, string> = {
   all: "All",
   pending: "Pending Check",
-  present: "Present / Confirmed",
+  present: "Found",
   not_found: "Not Found",
-  unexpected: "Unexpected / Extra",
+  unexpected: "Unexpected",
 };
 
 export const STOCK_CHECK_WORKING_FILTER_OPTIONS = STOCK_CHECK_WORKING_FILTERS.map((value) => ({
@@ -31,22 +32,26 @@ export type StockCheckKpiFilterKey = "remaining" | "found" | "missing" | "unexpe
 
 export const STOCK_CHECK_TRAILER_PRINT_DETAIL_CHUNK = 200;
 
-export const STOCK_CHECK_PRINT_MISSING_TITLE = "Compound Stock Check — Missing Trailers";
+export const STOCK_CHECK_PRINT_MISSING_TITLE = "Compound Stock Check — Not Found";
+export const STOCK_CHECK_PRINT_ALL_TITLE = "Compound Stock Check";
 
 export type StockCheckTrailerPrintDetails = {
   customer: string | null;
   consignee: string | null;
   container_number: string | null;
   notes: string | null;
+  trailer_type: string | null;
 };
 
 export type StockCheckPrintRow = {
   trailerNumber: string;
   expectedPosition: string;
   emptyLoaded: string;
+  trailerType: string;
   customer: string;
   consignee: string;
   containerNumber: string;
+  result: string;
   notes: string;
 };
 
@@ -60,6 +65,9 @@ type StockCheckWorkingItem = Pick<
   | "actual_position"
   | "system_operational_status"
   | "system_load_status"
+  | "discrepancy_type"
+  | "resolution_status"
+  | "checked_at"
   | "notes"
 >;
 
@@ -184,6 +192,59 @@ export const filterStockCheckWorkingItems = <T extends StockCheckWorkingItem>(
   return sortStockCheckWorkingItems(filtered);
 };
 
+export const countStockCheckWorkingFilters = (
+  items: Array<Pick<StockCheckItem, "expected_in_compound" | "physically_present">>,
+) => {
+  const counts: Record<StockCheckWorkingFilter, number> = {
+    all: items.length,
+    pending: 0,
+    present: 0,
+    not_found: 0,
+    unexpected: 0,
+  };
+
+  for (const item of items) {
+    if (itemMatchesStockCheckWorkingFilter(item, "pending")) {
+      counts.pending += 1;
+    }
+    if (itemMatchesStockCheckWorkingFilter(item, "present")) {
+      counts.present += 1;
+    }
+    if (itemMatchesStockCheckWorkingFilter(item, "not_found")) {
+      counts.not_found += 1;
+    }
+    if (itemMatchesStockCheckWorkingFilter(item, "unexpected")) {
+      counts.unexpected += 1;
+    }
+  }
+
+  return counts;
+};
+
+export const formatStockCheckWorkingFilterOptionLabel = (
+  filter: StockCheckWorkingFilter,
+  count: number,
+) => `${STOCK_CHECK_WORKING_FILTER_LABELS[filter]} (${count})`;
+
+export const buildStockCheckInvestigationSummary = (
+  items: Array<Pick<StockCheckItem, "expected_in_compound" | "physically_present">>,
+) => {
+  const counts = countStockCheckWorkingFilters(items);
+  return {
+    expected: items.filter((item) => item.expected_in_compound === true).length,
+    found: counts.present,
+    notFound: counts.not_found,
+    unexpected: counts.unexpected,
+    pending: counts.pending,
+    all: counts.all,
+  };
+};
+
+export const stockCheckPrintButtonLabel = (statusFilter: StockCheckWorkingFilter) =>
+  statusFilter === "all"
+    ? "Print Stock Check"
+    : `Print ${STOCK_CHECK_WORKING_FILTER_LABELS[statusFilter]}`;
+
 export const selectStockCheckPrintItems = <T extends StockCheckWorkingItem>(
   workingItems: T[],
   options: {
@@ -223,6 +284,10 @@ export const stockCheckPrintTitle = (printKind: StockCheckPrintKind, statusFilte
     return STOCK_CHECK_PRINT_MISSING_TITLE;
   }
 
+  if (statusFilter === "all") {
+    return STOCK_CHECK_PRINT_ALL_TITLE;
+  }
+
   return `Compound Stock Check — ${STOCK_CHECK_WORKING_FILTER_LABELS[statusFilter]}`;
 };
 
@@ -247,13 +312,16 @@ export const buildStockCheckPrintRows = (
 ): StockCheckPrintRow[] =>
   items.map((item) => {
     const details = item.trailer_id ? detailsByTrailerId.get(item.trailer_id) : undefined;
+    const finding = parseStockCheckFindingNotes(item.notes);
     return {
       trailerNumber: displayValue(normalizeTrailerNumber(item.trailer_number ?? "")),
       expectedPosition: formatStockCheckExpectedPosition(item.expected_position),
-      emptyLoaded: formatStockCheckPhysicalLoadLabel(item.system_load_status),
+      emptyLoaded: formatStockCheckPhysicalLoadLabel(finding.physicalLoad ?? item.system_load_status),
+      trailerType: displayValue(details?.trailer_type),
       customer: displayValue(details?.customer),
       consignee: displayValue(details?.consignee),
       containerNumber: displayValue(details?.container_number),
+      result: formatStockCheckInvestigationResultLabel(item),
       notes: formatStockCheckPrintNotes(item, details),
     };
   });
@@ -275,7 +343,7 @@ export async function loadStockCheckTrailerPrintDetails(
     const chunk = uniqueIds.slice(index, index + STOCK_CHECK_TRAILER_PRINT_DETAIL_CHUNK);
     const { data, error } = await supabase
       .from("trailers")
-      .select("id, customer, consignee, container_number, notes")
+      .select("id, customer, consignee, container_number, notes, trailer_type")
       .in("id", chunk);
 
     if (error) {
@@ -288,6 +356,7 @@ export async function loadStockCheckTrailerPrintDetails(
         consignee: row.consignee,
         container_number: row.container_number,
         notes: row.notes,
+        trailer_type: row.trailer_type,
       });
     }
   }

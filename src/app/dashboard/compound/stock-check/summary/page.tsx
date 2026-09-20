@@ -296,7 +296,7 @@ export default function CompoundStockCheckSummaryPage() {
             <StatCard label="Expected" value={String(summaryStats.expected)} />
             <StatCard label="Checked" value={String(summaryStats.checked)} />
             <StatCard label="Found" value={String(summaryStats.found)} />
-            <StatCard label="Missing" value={String(summaryStats.missing)} />
+            <StatCard label="Not Found" value={String(summaryStats.missing)} />
             <StatCard label="Unexpected" value={String(summaryStats.unexpected)} />
             <StatCard label="Position Mismatch" value={String(summaryStats.wrongPosition)} />
             <StatCard label="Status Mismatch" value={String(summaryStats.wrongStatus)} />
@@ -409,7 +409,7 @@ export default function CompoundStockCheckSummaryPage() {
               { label: "Expected", value: summaryStats.expected },
               { label: "Checked", value: summaryStats.checked },
               { label: "Found", value: summaryStats.found },
-              { label: "Missing", value: summaryStats.missing },
+              { label: "Not Found", value: summaryStats.missing },
               { label: "Unexpected", value: summaryStats.unexpected },
               { label: "Position Mismatch", value: summaryStats.wrongPosition },
               { label: "Status Mismatch", value: summaryStats.wrongStatus },

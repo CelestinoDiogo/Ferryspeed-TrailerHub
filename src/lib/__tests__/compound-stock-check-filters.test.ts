@@ -7,18 +7,23 @@ import {
   isCanonicalStockCheckExpectedTrailer,
   isVisibleOpenStockCheckWorkingItem,
 } from "@/lib/compound-stock-check-expected";
-import { encodeStockCheckFindingNotes } from "@/lib/compound-stock-check";
+import { encodeStockCheckFindingNotes, getStockCheckInvestigationResult } from "@/lib/compound-stock-check";
 import {
+  STOCK_CHECK_PRINT_ALL_TITLE,
   STOCK_CHECK_PRINT_MISSING_TITLE,
   STOCK_CHECK_TRAILER_PRINT_DETAIL_CHUNK,
   STOCK_CHECK_WORKING_FILTER_LABELS,
+  buildStockCheckInvestigationSummary,
   buildStockCheckPrintRows,
+  countStockCheckWorkingFilters,
   extractStockCheckTrailerPrefix,
   filterStockCheckWorkingItems,
   formatStockCheckPrintNotes,
+  formatStockCheckWorkingFilterOptionLabel,
   itemMatchesStockCheckWorkingFilter,
   loadStockCheckTrailerPrintDetails,
   selectStockCheckPrintItems,
+  stockCheckPrintButtonLabel,
   stockCheckPrintTitle,
   stockCheckWorkingFilterForKpi,
 } from "@/lib/compound-stock-check-filters";
@@ -38,6 +43,9 @@ const item = (overrides: Record<string, unknown> = {}) => ({
   actual_position: null,
   system_operational_status: "In Compound",
   system_load_status: "Empty",
+  discrepancy_type: "unchecked",
+  resolution_status: "unresolved",
+  checked_at: null,
   notes: null,
   ...overrides,
 });
@@ -118,7 +126,7 @@ describe("Stock Check working filters", () => {
     expect(itemMatchesStockCheckWorkingFilter(item({ physically_present: false }), "pending")).toBe(false);
   });
 
-  it("Present / Confirmed is physically present and still expected", () => {
+  it("Found is physically present and still expected", () => {
     const rows = filterStockCheckWorkingItems(visibleWorkingItems, { statusFilter: "present" });
     expect(rows.map((row) => row.id)).toEqual(["present"]);
     expect(
@@ -127,16 +135,30 @@ describe("Stock Check working filters", () => {
         "present",
       ),
     ).toBe(false);
+    expect(getStockCheckInvestigationResult(item({ physically_present: true }))).toBe("found");
   });
 
   it("Not Found is expected and physically_present false", () => {
     const rows = filterStockCheckWorkingItems(visibleWorkingItems, { statusFilter: "not_found" });
     expect(rows.map((row) => row.id)).toEqual(["awaiting-missing", "missing"]);
+    expect(getStockCheckInvestigationResult(item({ physically_present: false }))).toBe("not_found");
   });
 
-  it("Unexpected / Extra is expected_in_compound false and physically_present true", () => {
+  it("does not treat unchecked expected trailers as Not Found during the live check", () => {
+    const pending = item({ physically_present: null, checked_at: null });
+    expect(itemMatchesStockCheckWorkingFilter(pending, "not_found")).toBe(false);
+    expect(itemMatchesStockCheckWorkingFilter(pending, "pending")).toBe(true);
+    expect(getStockCheckInvestigationResult(pending)).toBe("pending");
+  });
+
+  it("Unexpected is expected_in_compound false and physically_present true", () => {
     const rows = filterStockCheckWorkingItems(visibleWorkingItems, { statusFilter: "unexpected" });
     expect(rows.map((row) => row.id)).toEqual(["unexpected"]);
+    expect(
+      getStockCheckInvestigationResult(
+        item({ expected_in_compound: false, physically_present: true }),
+      ),
+    ).toBe("unexpected");
   });
 
   it("does not show stale Unexpected rows with physically_present null", () => {
@@ -168,6 +190,32 @@ describe("Stock Check working filters", () => {
       searchTerm: "AWAITING POSITION",
     });
     expect(searchPosition.map((row) => row.id)).toEqual(["awaiting-missing"]);
+  });
+
+  it("counts correspond to the visible working result set", () => {
+    const counts = countStockCheckWorkingFilters(visibleWorkingItems);
+    const summary = buildStockCheckInvestigationSummary(visibleWorkingItems);
+
+    expect(counts).toEqual({
+      all: 5,
+      pending: 1,
+      present: 1,
+      not_found: 2,
+      unexpected: 1,
+    });
+    expect(summary).toEqual({
+      expected: 4,
+      found: 1,
+      notFound: 2,
+      unexpected: 1,
+      pending: 1,
+      all: 5,
+    });
+    expect(formatStockCheckWorkingFilterOptionLabel("all", counts.all)).toBe("All (5)");
+    expect(formatStockCheckWorkingFilterOptionLabel("present", counts.present)).toBe("Found (1)");
+    expect(formatStockCheckWorkingFilterOptionLabel("not_found", counts.not_found)).toBe("Not Found (2)");
+    expect(formatStockCheckWorkingFilterOptionLabel("unexpected", counts.unexpected)).toBe("Unexpected (1)");
+    expect(counts.all).toBe(counts.pending + counts.present + counts.not_found + counts.unexpected);
   });
 
   it("extracts trailer prefixes for the existing prefix filter", () => {
@@ -240,7 +288,7 @@ describe("Stock Check KPI filter activation", () => {
     expect(stockCheckWorkingFilterForKpi("missing")).toBe("not_found");
     expect(STOCK_CHECK_WORKING_FILTER_LABELS.not_found).toBe("Not Found");
     expect(stockCheckPage).toContain('stockCheckWorkingFilterForKpi("missing")');
-    expect(stockCheckPage).toContain('label="Missing"');
+    expect(stockCheckPage).toContain('label="Not Found"');
   });
 
   it("Pending, Present, and Unexpected KPIs use the same activation pattern", () => {
@@ -298,7 +346,13 @@ describe("Stock Check print lists", () => {
       prefixFilter: "DDD",
     });
     expect(composed.map((row) => row.id)).toEqual(["awaiting-missing"]);
+    expect(stockCheckPrintTitle("current", "all")).toBe(STOCK_CHECK_PRINT_ALL_TITLE);
     expect(stockCheckPrintTitle("current", "not_found")).toBe("Compound Stock Check — Not Found");
+    expect(stockCheckPrintTitle("current", "present")).toBe("Compound Stock Check — Found");
+    expect(stockCheckPrintTitle("current", "unexpected")).toBe("Compound Stock Check — Unexpected");
+    expect(stockCheckPrintButtonLabel("all")).toBe("Print Stock Check");
+    expect(stockCheckPrintButtonLabel("not_found")).toBe("Print Not Found");
+    expect(stockCheckPrintButtonLabel("unexpected")).toBe("Print Unexpected");
   });
 
   it("prints Pxx where known and Awaiting Position where that is the expected state", () => {
@@ -323,6 +377,7 @@ describe("Stock Check print lists", () => {
           consignee: "Harbor",
           container_number: "CONT-1",
           notes: "Check rear doors",
+          trailer_type: "Box",
         },
       ],
     ]);
@@ -347,9 +402,11 @@ describe("Stock Check print lists", () => {
       trailerNumber: "CCC300",
       expectedPosition: "P10",
       emptyLoaded: "Empty",
+      trailerType: "Box",
       customer: "Acme",
       consignee: "Harbor",
       containerNumber: "CONT-1",
+      result: "Not Found",
       notes: "Not on P03 · Check rear doors",
     });
     expect(JSON.stringify(printRows[0])).not.toContain("t-missing");
@@ -363,6 +420,7 @@ describe("Stock Check print lists", () => {
         consignee: null,
         container_number: null,
         notes: "Yard note",
+        trailer_type: null,
       }),
     ).toBe("Yard note");
   });
@@ -376,7 +434,7 @@ describe("Stock Check trailer print detail loading", () => {
         expect(table).toBe("trailers");
         return {
           select(columns: string) {
-            expect(columns).toBe("id, customer, consignee, container_number, notes");
+            expect(columns).toBe("id, customer, consignee, container_number, notes, trailer_type");
             return {
               in(_column: string, ids: string[]) {
                 calls.push(ids);
@@ -387,6 +445,7 @@ describe("Stock Check trailer print detail loading", () => {
                     consignee: "Harbor",
                     container_number: "C1",
                     notes: "n",
+                    trailer_type: "Box",
                   })),
                   error: null,
                 };
@@ -409,6 +468,7 @@ describe("Stock Check trailer print detail loading", () => {
       consignee: "Harbor",
       container_number: "C1",
       notes: "n",
+      trailer_type: "Box",
     });
   });
 });
@@ -416,11 +476,14 @@ describe("Stock Check trailer print detail loading", () => {
 describe("Stock Check operational UX contracts", () => {
   it("keeps filters and print actions on the open working page", () => {
     expect(stockCheckPage).toContain("STOCK_CHECK_WORKING_FILTER_OPTIONS");
+    expect(stockCheckPage).toContain("formatStockCheckWorkingFilterOptionLabel");
     expect(stockCheckPage).toContain("Pending Check");
-    expect(stockCheckPage).toContain("Present / Confirmed");
     expect(stockCheckPage).toContain("Not Found");
+    expect(stockCheckPage).toContain("stockCheckInvestigationRowClassName");
+    expect(stockCheckPage).toContain("border-l-rose-600");
+    expect(stockCheckPage).toContain("border-l-amber-500");
     expect(stockCheckPage).toContain("Print Missing Trailers");
-    expect(stockCheckPage).toContain("Print Current List");
+    expect(stockCheckPage).toContain("stockCheckPrintButtonLabel");
     expect(stockCheckPage).toContain("loadStockCheckTrailerPrintDetails");
     expect(stockCheckPage).toContain("PrintReportLayout");
     expect(stockCheckPage).toContain('orientation="landscape"');
@@ -428,8 +491,23 @@ describe("Stock Check operational UX contracts", () => {
     expect(stockCheckPage).toContain("print-notes-cell");
     expect(stockCheckPage).toContain("PrintButton");
     expect(stockCheckPage).toContain("Search / Tick");
+    expect(stockCheckPage).toContain('header: "Result"');
     expect(stockCheckPage).toContain('stockCheckWorkingFilterForKpi("missing")');
-    expect(STOCK_CHECK_WORKING_FILTER_LABELS.unexpected).toBe("Unexpected / Extra");
+    expect(STOCK_CHECK_WORKING_FILTER_LABELS.present).toBe("Found");
+    expect(STOCK_CHECK_WORKING_FILTER_LABELS.unexpected).toBe("Unexpected");
     expect(stockCheckPage).not.toContain("syncOpenStockCheckExpectedStock =");
+  });
+
+  it("prints the currently selected filter rather than always printing the full list", () => {
+    expect(stockCheckPage).toContain("requestStockCheckPrint(\"current\")");
+    expect(stockCheckPage).toContain("stockCheckPrintButtonLabel(workingFilter)");
+    expect(stockCheckPage).toContain("statusFilter: workingFilter");
+    expect(selectStockCheckPrintItems(visibleWorkingItems, { printKind: "current", statusFilter: "not_found" }).map((row) => row.id)).toEqual([
+      "awaiting-missing",
+      "missing",
+    ]);
+    expect(selectStockCheckPrintItems(visibleWorkingItems, { printKind: "current", statusFilter: "unexpected" }).map((row) => row.id)).toEqual([
+      "unexpected",
+    ]);
   });
 });
