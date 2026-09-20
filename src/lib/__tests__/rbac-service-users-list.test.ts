@@ -31,7 +31,7 @@ import { listUsersWithRoles } from "@/lib/rbac/service";
 import type { Database } from "@/lib/database.types";
 import type { AppUserRoleRow } from "@/lib/rbac/types";
 
-const makeAuthUser = (overrides: Partial<User>): User => ({
+const makeAuthUser = (overrides: Record<string, unknown> = {}): User => ({
   id: "11111111-1111-4111-8111-111111111111",
   app_metadata: {},
   user_metadata: {},
@@ -41,7 +41,7 @@ const makeAuthUser = (overrides: Partial<User>): User => ({
   last_sign_in_at: null,
   identities: [],
   ...overrides,
-} as User);
+} as unknown as User);
 
 const makeRoleRow = (overrides: Partial<AppUserRoleRow>): AppUserRoleRow => ({
   user_id: "11111111-1111-4111-8111-111111111111",
@@ -314,5 +314,49 @@ describe("listUsersWithRoles", () => {
       }),
     );
     expect(listUsersMock).toHaveBeenCalled();
+  });
+
+  it("derives invited, active, and disabled status from Auth plus profile state", async () => {
+    listUsersMock.mockResolvedValueOnce({
+      data: {
+        users: [
+          makeAuthUser({
+            id: "user-invited",
+            email: "invited@example.com",
+            invited_at: "2026-09-16T10:00:00.000Z",
+            last_sign_in_at: null,
+          }),
+          makeAuthUser({
+            id: "user-active",
+            email: "active@example.com",
+            email_confirmed_at: "2026-09-16T10:00:00.000Z",
+            last_sign_in_at: "2026-09-16T11:00:00.000Z",
+          }),
+          makeAuthUser({
+            id: "user-disabled",
+            email: "disabled@example.com",
+            email_confirmed_at: "2026-09-16T10:00:00.000Z",
+            last_sign_in_at: "2026-09-16T11:00:00.000Z",
+          }),
+        ],
+      },
+      error: null,
+    });
+
+    const { supabase } = createReadOnlySupabase({
+      roleRows: [
+        makeRoleRow({ user_id: "user-invited", email: "invited@example.com", display_name: "Invited User", role_key: "operator", is_active: true }),
+        makeRoleRow({ user_id: "user-active", email: "active@example.com", display_name: "Active User", role_key: "supervisor", is_active: true }),
+        makeRoleRow({ user_id: "user-disabled", email: "disabled@example.com", display_name: "Disabled User", role_key: "operator", is_active: false }),
+      ],
+      driverUserIds: [],
+    });
+
+    const users = await listUsersWithRoles(supabase);
+    const byId = Object.fromEntries(users.map((user) => [user.userId, user]));
+
+    expect(byId["user-invited"]).toMatchObject({ status: "invited", canResendInvite: true, displayName: "Invited User" });
+    expect(byId["user-active"]).toMatchObject({ status: "active", canResendInvite: false });
+    expect(byId["user-disabled"]).toMatchObject({ status: "disabled", canResendInvite: false });
   });
 });

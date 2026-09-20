@@ -100,7 +100,7 @@ const groupedItems: MenuGroup[] = [
       { label: "Manual Arrival", href: "/dashboard/new-arrival", icon: BarChart3, moduleKey: "arrivals" },
       { label: "Trailer Fleet", href: "/dashboard/company-trailers", icon: Container, moduleKey: "compound" },
       { label: "Settings", href: "/dashboard/settings", icon: Settings, moduleKey: "settings" },
-      { label: "Users", href: "/dashboard/settings/users", icon: Settings, moduleKey: "user_management" },
+      { label: "Users & Access", href: "/dashboard/settings/users", icon: Settings, moduleKey: "user_management" },
       { label: "Roles", href: "/dashboard/settings/roles", icon: Settings, moduleKey: "settings" },
       { label: "Permissions", href: "/dashboard/settings/permissions", icon: Settings, moduleKey: "settings" },
       { label: "Automation Centre", href: "/dashboard/settings/automation", icon: Settings, moduleKey: "settings" },

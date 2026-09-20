@@ -6,7 +6,7 @@ import { canAccessModule, canPerformAction } from "@/lib/auth/permissions";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
 
 const items = [
-  { label: "Users", href: "/dashboard/settings/users" },
+  { label: "Users & Access", href: "/dashboard/settings/users" },
   { label: "Roles", href: "/dashboard/settings/roles" },
   { label: "Permissions", href: "/dashboard/settings/permissions" },
   { label: "Automation", href: "/dashboard/settings/automation" },

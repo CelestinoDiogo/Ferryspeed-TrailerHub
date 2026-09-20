@@ -7,6 +7,9 @@ const bootstrapCurrentUserRoleMock = vi.fn();
 const requireRbacPermissionMock = vi.fn();
 const listUsersWithRolesMock = vi.fn();
 const updateUserRoleMock = vi.fn();
+const inviteUserMock = vi.fn();
+const sendUserPasswordResetMock = vi.fn();
+const resendUserInviteMock = vi.fn();
 
 class SupabaseRouteAuthError extends Error {
   status: number;
@@ -44,18 +47,22 @@ vi.mock("@/lib/rbac/route", () => ({
 vi.mock("@/lib/rbac/service", () => ({
   listUsersWithRoles: listUsersWithRolesMock,
   updateUserRole: updateUserRoleMock,
+  inviteUser: inviteUserMock,
+  sendUserPasswordReset: sendUserPasswordResetMock,
+  resendUserInvite: resendUserInviteMock,
 }));
 
 const importRoute = async () => import("@/app/api/settings/users/route");
 
-const makeRequest = (method: "GET" | "PATCH", body?: unknown) =>
+const makeRequest = (method: "GET" | "PATCH" | "POST", body?: unknown) =>
   new Request("http://localhost/api/settings/users", {
     method,
     headers: {
       Authorization: "Bearer test-token",
-      ...(method === "PATCH" ? { "Content-Type": "application/json" } : {}),
+      Origin: "http://localhost:3000",
+      ...(method === "GET" ? {} : { "Content-Type": "application/json" }),
     },
-    body: method === "PATCH" ? JSON.stringify(body ?? {}) : undefined,
+    body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
   });
 
 describe("/api/settings/users", () => {
@@ -80,6 +87,8 @@ describe("/api/settings/users", () => {
         isActive: true,
         lastSignInAt: "2026-08-12T10:00:00.000Z",
         driverLinked: true,
+        status: "active",
+        canResendInvite: false,
       },
     ]);
     updateUserRoleMock.mockResolvedValue({
@@ -98,10 +107,30 @@ describe("/api/settings/users", () => {
         newRole: "driver",
         previousIsActive: true,
         newIsActive: true,
-        changedBy: "admin-a",
+        changedBy: "11111111-1111-4111-8111-111111111111",
         changedAt: "2026-08-12T10:00:00.000Z",
       },
     });
+    inviteUserMock.mockResolvedValue({
+      user: {
+        user_id: "33333333-3333-4333-8333-333333333333",
+        email: "new.user@example.com",
+        display_name: "New User",
+        role_key: "operator",
+        is_active: true,
+      },
+      auditEvent: {
+        userId: "33333333-3333-4333-8333-333333333333",
+        previousRole: "operator",
+        newRole: "operator",
+        previousIsActive: false,
+        newIsActive: true,
+        changedBy: "11111111-1111-4111-8111-111111111111",
+        changedAt: "2026-08-12T10:00:00.000Z",
+      },
+    });
+    sendUserPasswordResetMock.mockResolvedValue({ ok: true, emailSent: true });
+    resendUserInviteMock.mockResolvedValue({ ok: true, emailSent: true });
   });
 
   it("rejects unauthenticated role promotion requests", async () => {
@@ -167,6 +196,8 @@ describe("/api/settings/users", () => {
           isActive: true,
           lastSignInAt: "2026-08-12T10:00:00.000Z",
           driverLinked: true,
+          status: "active",
+          canResendInvite: false,
         },
       ],
     });
@@ -192,6 +223,7 @@ describe("/api/settings/users", () => {
         userId: "22222222-2222-4222-8222-222222222222",
         roleKey: "driver",
         email: "spoof@example.com",
+        changedBy: "00000000-0000-4000-8000-000000000000",
         displayName: "Spoofed Name",
       }),
     );
@@ -202,6 +234,7 @@ describe("/api/settings/users", () => {
       {
         userId: "22222222-2222-4222-8222-222222222222",
         roleKey: "driver",
+        displayName: "Spoofed Name",
         changedBy: "11111111-1111-4111-8111-111111111111",
       },
     );
@@ -248,5 +281,187 @@ describe("/api/settings/users", () => {
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toEqual({ error: "Unable to provision driver profile." });
+  });
+
+  it("rejects unauthenticated invite requests", async () => {
+    getRouteBearerTokenMock.mockImplementationOnce(() => {
+      throw new SupabaseRouteAuthError("Missing Authorization header.", 401);
+    });
+
+    const { POST } = await importRoute();
+    const response = await POST(
+      makeRequest("POST", { action: "invite", fullName: "New User", email: "new.user@example.com", roleKey: "operator" }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(inviteUserMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["supervisor", "operator", "driver"] as const)("rejects %s callers from managing users", async () => {
+    requireRbacPermissionMock.mockImplementationOnce(() => {
+      throw new RbacPermissionError("You do not have permission to perform this action.", 403);
+    });
+
+    const { POST } = await importRoute();
+    const response = await POST(
+      makeRequest("POST", { action: "invite", fullName: "New User", email: "new.user@example.com", roleKey: "operator" }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(inviteUserMock).not.toHaveBeenCalled();
+  });
+
+  it("invites a user for an administrator and keeps changed_by as the caller UUID", async () => {
+    const { POST } = await importRoute();
+    const response = await POST(
+      makeRequest("POST", { action: "invite", fullName: "New User", email: "new.user@example.com", roleKey: "operator" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(inviteUserMock).toHaveBeenCalledWith(
+      {},
+      {
+        fullName: "New User",
+        email: "new.user@example.com",
+        roleKey: "operator",
+        changedBy: "11111111-1111-4111-8111-111111111111",
+        redirectTo: "http://localhost:3000/auth/set-password",
+      },
+    );
+    await expect(response.json()).resolves.toMatchObject({
+      user: { display_name: "New User", role_key: "operator" },
+      auditEvent: { changedBy: "11111111-1111-4111-8111-111111111111" },
+    });
+  });
+
+  it("requires a full name when inviting", async () => {
+    const { POST } = await importRoute();
+    const response = await POST(makeRequest("POST", { action: "invite", fullName: "  ", email: "new.user@example.com", roleKey: "operator" }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "Full Name is required." });
+    expect(inviteUserMock).not.toHaveBeenCalled();
+  });
+
+  it("validates invite email server-side", async () => {
+    const { POST } = await importRoute();
+    const response = await POST(makeRequest("POST", { action: "invite", fullName: "New User", email: "not-an-email", roleKey: "operator" }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "A valid email is required." });
+    expect(inviteUserMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects unknown invite roles server-side", async () => {
+    const { POST } = await importRoute();
+    const response = await POST(
+      makeRequest("POST", { action: "invite", fullName: "New User", email: "new.user@example.com", roleKey: "read_only" }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "A valid role is required." });
+    expect(inviteUserMock).not.toHaveBeenCalled();
+  });
+
+  it("updates full name through the existing user-management payload", async () => {
+    const { PATCH } = await importRoute();
+    const response = await PATCH(
+      makeRequest("PATCH", {
+        userId: "22222222-2222-4222-8222-222222222222",
+        roleKey: "driver",
+        displayName: "Driver One Updated",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(updateUserRoleMock).toHaveBeenCalledWith(
+      {},
+      {
+        userId: "22222222-2222-4222-8222-222222222222",
+        roleKey: "driver",
+        displayName: "Driver One Updated",
+        changedBy: "11111111-1111-4111-8111-111111111111",
+      },
+    );
+  });
+
+  it("sends a password reset without returning a password or token", async () => {
+    const { POST } = await importRoute();
+    const response = await POST(
+      makeRequest("POST", { action: "reset_password", userId: "22222222-2222-4222-8222-222222222222" }),
+    );
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload).toEqual({
+      ok: true,
+      emailSent: true,
+      message: "Password reset email sent. The user will choose a new password.",
+    });
+    expect(payload).not.toHaveProperty("password");
+    expect(payload).not.toHaveProperty("hashed_token");
+    expect(payload).not.toHaveProperty("action_link");
+    expect(sendUserPasswordResetMock).toHaveBeenCalledWith("22222222-2222-4222-8222-222222222222", "http://localhost:3000/auth/set-password");
+  });
+
+  it("resends an invite for eligible users only after server validation", async () => {
+    const { POST } = await importRoute();
+    const response = await POST(
+      makeRequest("POST", { action: "resend_invite", userId: "22222222-2222-4222-8222-222222222222" }),
+    );
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload).toEqual({
+      ok: true,
+      emailSent: true,
+      message: "Invitation email resent.",
+    });
+    expect(payload).not.toHaveProperty("action_link");
+    expect(payload).not.toHaveProperty("hashed_token");
+    expect(payload).not.toHaveProperty("email_otp");
+    expect(payload).not.toHaveProperty("password");
+    expect(payload).not.toHaveProperty("token");
+    expect(resendUserInviteMock).toHaveBeenCalledWith(
+      {},
+      { userId: "22222222-2222-4222-8222-222222222222", redirectTo: "http://localhost:3000/auth/set-password" },
+    );
+  });
+
+  it("rejects password reset from a supervisor", async () => {
+    requireRbacPermissionMock.mockImplementationOnce(() => {
+      throw new RbacPermissionError("You do not have permission to perform this action.", 403);
+    });
+
+    const { POST } = await importRoute();
+    const response = await POST(
+      makeRequest("POST", { action: "reset_password", userId: "22222222-2222-4222-8222-222222222222" }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(sendUserPasswordResetMock).not.toHaveBeenCalled();
+  });
+
+  it("uses the request origin for invite/reset password-setup redirects", async () => {
+    const { POST } = await importRoute();
+    const request = new Request("http://localhost/api/settings/users", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-token",
+        Origin: "https://trailerhub.example",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action: "invite", fullName: "New User", email: "new.user@example.com", roleKey: "operator" }),
+    });
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(200);
+    expect(inviteUserMock).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        redirectTo: "https://trailerhub.example/auth/set-password",
+      }),
+    );
   });
 });

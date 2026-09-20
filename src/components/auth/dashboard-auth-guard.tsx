@@ -29,7 +29,7 @@ const withTimeout = async <T,>(promise: PromiseLike<T>, timeoutMs: number, label
 export function DashboardAuthGuard({ children }: DashboardAuthGuardProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const { userId, roleKey, loadError, isLoading: isLoadingCurrentUser } = useCurrentUser();
+  const { userId, roleKey, loadError, isLoading: isLoadingCurrentUser, isActive } = useCurrentUser();
   const [isChecking, setIsChecking] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const hasRedirectedRef = useRef(false);
@@ -243,6 +243,31 @@ export function DashboardAuthGuard({ children }: DashboardAuthGuardProps) {
           <p className="text-sm font-semibold uppercase tracking-[0.25em] text-cyan-700">Ferryspeed TrailerHub</p>
           <h1 className="mt-3 text-2xl font-semibold text-slate-950">Checking Session</h1>
           <p className="mt-3 text-sm text-slate-600">Validating your session before loading the dashboard.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (userId && isActive === false) {
+    return (
+      <div className="min-h-screen bg-slate-100 px-4 py-10 text-slate-900 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-xl rounded-3xl border border-rose-200 bg-rose-50 p-8 shadow-sm">
+          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-rose-700">Ferryspeed TrailerHub</p>
+          <h1 className="mt-3 text-2xl font-semibold text-rose-900">Access disabled</h1>
+          <p className="mt-3 text-sm text-rose-700">
+            Your TrailerHub account is disabled. You cannot continue using the dashboard. Sign out, then contact an Administrator if you need access restored.
+          </p>
+          <div className="mt-6">
+            <button
+              type="button"
+              onClick={() => {
+                void handleSignOut();
+              }}
+              className="rounded-2xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50"
+            >
+              Sign Out
+            </button>
+          </div>
         </div>
       </div>
     );

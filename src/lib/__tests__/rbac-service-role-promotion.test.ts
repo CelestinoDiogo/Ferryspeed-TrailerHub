@@ -3,7 +3,34 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 vi.mock("server-only", () => ({}));
 
-import { updateUserRole } from "@/lib/rbac/service";
+const { createClientMock, updateUserByIdMock, getUserByIdMock } = vi.hoisted(() => {
+  const updateUserById = vi.fn(async () => ({ data: { user: {} }, error: null }));
+  const getUserById = vi.fn(async () => ({ data: { user: null }, error: null }));
+  const createClient = vi.fn(() => ({
+    auth: {
+      admin: {
+        updateUserById,
+        getUserById,
+      },
+    },
+  }));
+
+  return {
+    createClientMock: createClient,
+    updateUserByIdMock: updateUserById,
+    getUserByIdMock: getUserById,
+  };
+});
+
+vi.mock("@supabase/supabase-js", async () => {
+  const actual = await vi.importActual<typeof import("@supabase/supabase-js")>("@supabase/supabase-js");
+  return {
+    ...actual,
+    createClient: createClientMock,
+  };
+});
+
+import { AUTH_DISABLE_BAN_DURATION, updateUserRole } from "@/lib/rbac/service";
 import type { Database } from "@/lib/database.types";
 import type { AppUserRoleRow } from "@/lib/rbac/types";
 
@@ -218,8 +245,11 @@ describe("updateUserRole", () => {
   const originalSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 
   beforeEach(() => {
-    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    vi.clearAllMocks();
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-key";
     process.env.NEXT_PUBLIC_SUPABASE_URL = originalSupabaseUrl ?? "https://example.supabase.co";
+    getUserByIdMock.mockResolvedValue({ data: { user: null }, error: null });
+    updateUserByIdMock.mockResolvedValue({ data: { user: {} }, error: null });
   });
 
   afterEach(() => {
@@ -405,5 +435,6 @@ describe("updateUserRole", () => {
 
     expect(result.user.user_id).toBe("admin-a");
     expect(result.user.is_active).toBe(false);
+    expect(updateUserByIdMock).toHaveBeenCalledWith("admin-a", { ban_duration: AUTH_DISABLE_BAN_DURATION });
   });
 });

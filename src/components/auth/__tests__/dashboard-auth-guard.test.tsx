@@ -81,6 +81,7 @@ describe("DashboardAuthGuard", () => {
       roleKey: "driver",
       loadError: null,
       isLoading: false,
+      isActive: true,
     });
 
     canAccessModuleMock.mockReturnValue(true);
@@ -364,5 +365,30 @@ describe("DashboardAuthGuard", () => {
     view.unmount();
 
     expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks an authenticated inactive user from the dashboard and offers sign out", async () => {
+    useCurrentUserMock.mockReturnValue({
+      userId: "driver-user",
+      roleKey: "driver",
+      loadError: null,
+      isLoading: false,
+      isActive: false,
+    });
+
+    renderGuard();
+
+    await waitFor(() => {
+      expect(screen.getByText("Access disabled")).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText("Driver Content")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
+
+    await waitFor(() => {
+      expect(signOutMock).toHaveBeenCalledTimes(1);
+      expect(replaceMock).toHaveBeenCalledWith("/login");
+    });
   });
 });

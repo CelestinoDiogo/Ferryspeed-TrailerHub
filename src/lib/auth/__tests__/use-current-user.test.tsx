@@ -16,7 +16,7 @@ type AuthCallback = (event: string, session: { access_token?: string; user?: Ses
 const state = vi.hoisted(() => {
   return {
     currentUser: null as SessionUser | null,
-    roleByUserId: new Map<string, { role_key: string; is_active: boolean }>(),
+    roleByUserId: new Map<string, { role_key: string; is_active: boolean; display_name?: string | null }>(),
     authCallbacks: [] as AuthCallback[],
     roleLookupCount: 0,
   };
@@ -74,6 +74,7 @@ function CurrentUserProbe() {
       <p data-testid="is-loading">{state.isLoading ? "yes" : "no"}</p>
       <p data-testid="user-id">{state.userId ?? "none"}</p>
       <p data-testid="role-key">{state.roleKey ?? "none"}</p>
+      <p data-testid="full-name">{state.fullName ?? "none"}</p>
     </div>
   );
 }
@@ -201,6 +202,34 @@ describe("useCurrentUser cache and auth transitions", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("role-key")).toHaveTextContent("driver");
+    });
+  });
+
+  it("prefers app_user_roles display_name in the current user header identity", async () => {
+    const user = {
+      id: "user-diogo",
+      email: "diogo@example.com",
+      user_metadata: { full_name: "Metadata Name", name: "Short Name" },
+    };
+    state.currentUser = user;
+    state.roleByUserId.set(user.id, { role_key: "administrator", is_active: true, display_name: "Diogo Ferreira" });
+
+    render(<CurrentUserProbe />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("full-name")).toHaveTextContent("Diogo Ferreira");
+    });
+  });
+
+  it("falls back to email for a legacy user without display_name", async () => {
+    const user = { id: "user-legacy", email: "legacy@example.com", user_metadata: {} };
+    state.currentUser = user;
+    state.roleByUserId.set(user.id, { role_key: "operator", is_active: true, display_name: null });
+
+    render(<CurrentUserProbe />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("full-name")).toHaveTextContent("legacy@example.com");
     });
   });
 });

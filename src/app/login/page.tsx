@@ -3,6 +3,14 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { resolveRoleAwareEntryPath } from "@/lib/auth/app-entry-path";
+import {
+  clearPasswordSetupPending,
+  hasPasswordSetupPending,
+  isPasswordSetupAuthEvent,
+  isPasswordSetupCallbackUrl,
+  markPasswordSetupPending,
+  PASSWORD_SETUP_PATH,
+} from "@/lib/auth/password-setup";
 import { isStandaloneDisplay } from "@/lib/pwa/install-state";
 import { supabase } from "@/lib/supabase";
 
@@ -64,6 +72,17 @@ function LoginContent() {
   useEffect(() => {
     let active = true;
 
+    if (typeof window !== "undefined" && isPasswordSetupCallbackUrl(window.location.href)) {
+      markPasswordSetupPending();
+      window.location.replace(`${PASSWORD_SETUP_PATH}${window.location.search}${window.location.hash}`);
+      return;
+    }
+
+    const redirectToPasswordSetup = () => {
+      markPasswordSetupPending();
+      router.replace(PASSWORD_SETUP_PATH);
+    };
+
     const checkSession = async () => {
       const { data, error: sessionError } = await supabase.auth.getSession();
       if (!active) {
@@ -76,6 +95,11 @@ function LoginContent() {
       }
 
       if (data.session?.access_token) {
+        if (hasPasswordSetupPending()) {
+          redirectToPasswordSetup();
+          return;
+        }
+
         const targetPath = await resolveRoleAwarePostLoginPath();
         router.replace(targetPath);
         router.refresh();
@@ -92,7 +116,17 @@ function LoginContent() {
         return;
       }
 
+      if (isPasswordSetupAuthEvent(event) && session?.access_token) {
+        redirectToPasswordSetup();
+        return;
+      }
+
       if (event === "SIGNED_IN" && session?.access_token) {
+        if (hasPasswordSetupPending()) {
+          redirectToPasswordSetup();
+          return;
+        }
+
         void (async () => {
           const targetPath = await resolveRoleAwarePostLoginPath();
           router.replace(targetPath);
@@ -118,6 +152,7 @@ function LoginContent() {
 
     setIsSubmitting(true);
     setError(null);
+    clearPasswordSetupPending();
 
     try {
       const { data, error: signInError } = await supabase.auth.signInWithPassword({

@@ -1,5 +1,6 @@
 import type { Database } from "@/lib/database.types";
 import type { PermissionModuleKey } from "@/lib/auth/permissions";
+import type { UserAccessStatus } from "@/lib/auth/user-access-status";
 import type { RoleKey } from "@/lib/rbac/constants";
 
 export type AppRoleRow = Database["public"]["Tables"]["app_roles"]["Row"];
@@ -26,4 +27,6 @@ export type SettingsUserListItem = {
   isActive: boolean | null;
   lastSignInAt: string | null;
   driverLinked: boolean;
+  status: UserAccessStatus;
+  canResendInvite: boolean;
 };

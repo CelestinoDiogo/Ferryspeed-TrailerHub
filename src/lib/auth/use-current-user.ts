@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { resolveTrailerHubDisplayName } from "@/lib/auth/display-name";
 import { roleKeys, type RoleKey } from "@/lib/auth/roles";
 import { supabase } from "@/lib/supabase";
 import type { User } from "@supabase/supabase-js";
@@ -55,7 +56,7 @@ const buildCurrentUserStateFromSessionUser = async (user: User): Promise<Omit<Cu
 
   const { data: roleRow, error: roleError } = await supabase
     .from("app_user_roles")
-    .select("role_key, is_active")
+    .select("role_key, is_active, display_name")
     .eq("user_id", user.id)
     .maybeSingle();
 
@@ -71,9 +72,12 @@ const buildCurrentUserStateFromSessionUser = async (user: User): Promise<Omit<Cu
   const roleKey = roleFromDatabase ?? roleFromMetadata ?? null;
   const roleSource: RoleSource = roleFromDatabase ? "database" : roleFromMetadata ? "session_user_metadata" : "unassigned";
 
-  const fullNameFromMetadata = typeof metadata?.full_name === "string" ? metadata.full_name.trim() : "";
-  const nameFromMetadata = typeof metadata?.name === "string" ? metadata.name.trim() : "";
-  const fullName = fullNameFromMetadata || nameFromMetadata || user.email?.trim() || "Ferryspeed User";
+  const fullName = resolveTrailerHubDisplayName({
+    displayName: typeof roleRow?.display_name === "string" ? roleRow.display_name : null,
+    metadataFullName: typeof metadata?.full_name === "string" ? metadata.full_name : null,
+    metadataName: typeof metadata?.name === "string" ? metadata.name : null,
+    email: user.email,
+  });
 
   if (isDev) {
     console.info("[auth] profile loaded", {

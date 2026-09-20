@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import LoginPage from "@/app/login/page";
 
-const { replaceMock, refreshMock, getSessionMock, getUserMock, signInMock, maybeSingleMock, searchParams } = vi.hoisted(() => ({
+const { replaceMock, refreshMock, getSessionMock, getUserMock, signInMock, maybeSingleMock, searchParams, authListeners } = vi.hoisted(() => ({
   replaceMock: vi.fn(),
   refreshMock: vi.fn(),
   getSessionMock: vi.fn(),
@@ -13,6 +13,7 @@ const { replaceMock, refreshMock, getSessionMock, getUserMock, signInMock, maybe
   signInMock: vi.fn(),
   maybeSingleMock: vi.fn(),
   searchParams: new URLSearchParams(),
+  authListeners: [] as Array<(event: string, session: { access_token?: string } | null) => void>,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -29,13 +30,16 @@ vi.mock("@/lib/supabase", () => ({
       getSession: getSessionMock,
       getUser: getUserMock,
       signInWithPassword: signInMock,
-      onAuthStateChange: () => ({
-        data: {
-          subscription: {
-            unsubscribe: vi.fn(),
+      onAuthStateChange: (callback: (event: string, session: { access_token?: string } | null) => void) => {
+        authListeners.push(callback);
+        return {
+          data: {
+            subscription: {
+              unsubscribe: vi.fn(),
+            },
           },
-        },
-      }),
+        };
+      },
     },
     from: () => ({
       select: () => ({
@@ -50,7 +54,10 @@ vi.mock("@/lib/supabase", () => ({
 describe("LoginPage role-aware entry", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    authListeners.length = 0;
     searchParams.delete("returnTo");
+    window.sessionStorage.clear();
+    window.history.replaceState({}, "", "/login");
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       value: vi.fn().mockReturnValue({ matches: false }),
@@ -156,5 +163,21 @@ describe("LoginPage role-aware entry", () => {
     await waitFor(() => {
       expect(replaceMock).toHaveBeenCalledWith("/dashboard");
     });
+  });
+
+  it("sends a password recovery session to the password setup page instead of the dashboard", async () => {
+    render(<LoginPage />);
+
+    await waitFor(() => {
+      expect(authListeners.length).toBeGreaterThan(0);
+    });
+
+    authListeners[0]?.("PASSWORD_RECOVERY", { access_token: "recovery-token" });
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/auth/set-password");
+    });
+    expect(replaceMock).not.toHaveBeenCalledWith("/dashboard");
+    expect(replaceMock).not.toHaveBeenCalledWith("/dashboard/driver");
   });
 });

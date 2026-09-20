@@ -1,9 +1,13 @@
 import "server-only";
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
+import { resolveTrailerHubDisplayName } from "@/lib/auth/display-name";
 import { hasPermission, moduleKeys, toLegacyPermissionColumn, toLegacyPermissionModule, type PermissionModuleKey } from "@/lib/auth/permissions";
+import { canResendAuthInvite, deriveUserAccessStatus } from "@/lib/auth/user-access-status";
 import type { Database } from "@/lib/database.types";
 import type { PermissionAction, RoleKey } from "@/lib/rbac/constants";
 import type { AppRolePermissionRow, AppRoleRow, AppUserRoleRow, PermissionMatrixItem, SettingsUserListItem } from "@/lib/rbac/types";
+
+export const AUTH_DISABLE_BAN_DURATION = "876000h";
 
 const roleRank: Record<RoleKey, number> = {
   administrator: 0,
@@ -34,21 +38,61 @@ function isRoleKey(value: string): value is RoleKey {
   return value === "administrator" || value === "supervisor" || value === "operator" || value === "driver";
 }
 
-const getDisplayName = (user: User) => {
-  const fromMeta = user.user_metadata;
-  const fullName = typeof fromMeta?.full_name === "string" ? fromMeta.full_name.trim() : "";
-  const name = typeof fromMeta?.name === "string" ? fromMeta.name.trim() : "";
+const getDisplayName = (user: User) =>
+  resolveTrailerHubDisplayName({
+    metadataFullName: typeof user.user_metadata?.full_name === "string" ? user.user_metadata.full_name : null,
+    metadataName: typeof user.user_metadata?.name === "string" ? user.user_metadata.name : null,
+    email: user.email,
+    fallback: "Unknown User",
+  });
 
-  if (fullName) {
-    return fullName;
-  }
-
-  if (name) {
-    return name;
-  }
-
-  return user.email ?? "Unknown User";
+const readAuthUserString = (user: User, key: string) => {
+  const value = (user as unknown as Record<string, unknown>)[key];
+  return typeof value === "string" && value.trim() ? value : null;
 };
+
+const toAuthAccessSnapshot = (authUser: User, isActive: boolean | null) => ({
+  email: authUser.email ?? null,
+  isActive,
+  lastSignInAt: authUser.last_sign_in_at ?? null,
+  emailConfirmedAt: readAuthUserString(authUser, "email_confirmed_at") ?? readAuthUserString(authUser, "confirmed_at"),
+  invitedAt: readAuthUserString(authUser, "invited_at"),
+  bannedUntil: readAuthUserString(authUser, "banned_until"),
+});
+
+async function setAuthUserBanned(userId: string, banned: boolean) {
+  const serviceSupabase = requireServiceSupabase();
+  const { error } = await serviceSupabase.auth.admin.updateUserById(userId, {
+    ban_duration: banned ? AUTH_DISABLE_BAN_DURATION : "none",
+  });
+
+  if (error) {
+    throw new Error(error.message || (banned ? "Unable to disable the Auth account." : "Unable to enable the Auth account."));
+  }
+}
+
+async function mirrorAuthFullName(userId: string, fullName: string) {
+  const serviceSupabase = getServiceSupabase();
+  if (!serviceSupabase) {
+    return;
+  }
+
+  const { data, error } = await serviceSupabase.auth.admin.getUserById(userId);
+  if (error || !data.user) {
+    return;
+  }
+
+  const { error: updateError } = await serviceSupabase.auth.admin.updateUserById(userId, {
+    user_metadata: {
+      ...(data.user.user_metadata ?? {}),
+      full_name: fullName,
+    },
+  });
+
+  if (updateError && process.env.NODE_ENV !== "production") {
+    console.warn("[rbac] unable to mirror full_name into Auth user_metadata", updateError.message);
+  }
+}
 
 type UserIdentity = {
   email: string | null;
@@ -351,15 +395,25 @@ export async function listUsersWithRoles(supabase: SupabaseClient<Database>) {
   const mergedUsers: SettingsUserListItem[] = authUsers.map((authUser) => {
     const roleRow = rolesByUserId.get(authUser.id);
     const roleKey = roleRow?.role_key ?? null;
+    const isActive = roleRow?.is_active ?? null;
+    const accessSnapshot = toAuthAccessSnapshot(authUser, isActive);
 
     return {
       userId: authUser.id,
       email: roleRow?.email ?? authUser.email ?? null,
-      displayName: roleRow?.display_name ?? getDisplayName(authUser),
+      displayName: resolveTrailerHubDisplayName({
+        displayName: roleRow?.display_name,
+        metadataFullName: typeof authUser.user_metadata?.full_name === "string" ? authUser.user_metadata.full_name : null,
+        metadataName: typeof authUser.user_metadata?.name === "string" ? authUser.user_metadata.name : null,
+        email: roleRow?.email ?? authUser.email,
+        fallback: "Unknown User",
+      }),
       roleKey: roleKey && isRoleKey(roleKey) ? roleKey : null,
-      isActive: roleRow?.is_active ?? null,
+      isActive,
       lastSignInAt: authUser.last_sign_in_at ?? null,
       driverLinked: driverLinkedUserIds.has(authUser.id),
+      status: deriveUserAccessStatus(accessSnapshot),
+      canResendInvite: canResendAuthInvite({ ...accessSnapshot, email: roleRow?.email ?? authUser.email ?? null }),
     };
   });
 
@@ -378,7 +432,14 @@ export async function listUsersWithRoles(supabase: SupabaseClient<Database>) {
 
 export async function updateUserRole(
   supabase: SupabaseClient<Database>,
-  payload: { userId: string; roleKey: RoleKey; isActive?: boolean; changedBy: string; linkDriverProfile?: boolean },
+  payload: {
+    userId: string;
+    roleKey: RoleKey;
+    isActive?: boolean;
+    displayName?: string;
+    changedBy: string;
+    linkDriverProfile?: boolean;
+  },
 ) {
   const { data: previous, error: previousError } = await supabase
     .from("app_user_roles")
@@ -396,7 +457,9 @@ export async function updateUserRole(
 
   const targetIdentity = await loadTargetUserIdentity(payload.userId);
   const resolvedEmail = previous?.email ?? targetIdentity?.email ?? null;
-  const resolvedDisplayName = previous?.display_name ?? targetIdentity?.displayName ?? null;
+  const requestedDisplayName = payload.displayName?.trim() ?? "";
+  const resolvedDisplayName = requestedDisplayName || previous?.display_name || targetIdentity?.displayName || null;
+  const isActiveExplicit = typeof payload.isActive === "boolean";
 
   if (payload.roleKey === "driver" || payload.linkDriverProfile === true) {
     await ensureActiveDriverProfileForUser(supabase, payload.userId, targetIdentity);
@@ -429,6 +492,10 @@ export async function updateUserRole(
     }
   }
 
+  if (isActiveExplicit && rolePayload.is_active === false) {
+    await setAuthUserBanned(payload.userId, true);
+  }
+
   let data: AppUserRoleRow | null = null;
 
   if (previous) {
@@ -441,7 +508,9 @@ export async function updateUserRole(
       updatePayload.email = resolvedEmail;
     }
 
-    if (!previous.display_name && resolvedDisplayName) {
+    if (requestedDisplayName) {
+      updatePayload.display_name = requestedDisplayName;
+    } else if (!previous.display_name && resolvedDisplayName) {
       updatePayload.display_name = resolvedDisplayName;
     }
 
@@ -453,7 +522,11 @@ export async function updateUserRole(
       .single();
 
     if (error) {
-      throw new Error(error.message || "Unable to update user role.");
+      throw new Error(
+        isActiveExplicit && rolePayload.is_active === false
+          ? `${error.message || "Unable to update user role."} The Auth account was blocked; retry Disable to finish applying the application profile.`
+          : error.message || "Unable to update user role.",
+      );
     }
 
     data = updated as AppUserRoleRow;
@@ -465,7 +538,11 @@ export async function updateUserRole(
       .single();
 
     if (error) {
-      throw new Error(error.message || "Unable to update user role.");
+      throw new Error(
+        isActiveExplicit && rolePayload.is_active === false
+          ? `${error.message || "Unable to update user role."} The Auth account was blocked; retry Disable to finish applying the application profile.`
+          : error.message || "Unable to update user role.",
+      );
     }
 
     data = inserted as AppUserRoleRow;
@@ -473,6 +550,20 @@ export async function updateUserRole(
 
   if (!data) {
     throw new Error("Unable to update user role.");
+  }
+
+  if (isActiveExplicit && data.is_active === true) {
+    try {
+      await setAuthUserBanned(payload.userId, false);
+    } catch (error) {
+      throw new Error(
+        `${error instanceof Error ? error.message : "Unable to enable the Auth account."} The application profile is active; retry Enable if sign-in remains blocked.`,
+      );
+    }
+  }
+
+  if (requestedDisplayName) {
+    await mirrorAuthFullName(payload.userId, requestedDisplayName);
   }
 
   const auditEvent: UserRoleAuditEvent = {
@@ -506,6 +597,117 @@ export async function updateUserRole(
     user: data as AppUserRoleRow,
     auditEvent,
   };
+}
+
+export async function inviteUser(
+  supabase: SupabaseClient<Database>,
+  payload: { fullName: string; email: string; roleKey: RoleKey; changedBy: string; redirectTo?: string },
+) {
+  const fullName = payload.fullName.trim();
+  const email = payload.email.trim().toLowerCase();
+
+  if (!fullName) {
+    throw new Error("Full Name is required.");
+  }
+
+  if (!email) {
+    throw new Error("A valid email is required.");
+  }
+
+  if (!isRoleKey(payload.roleKey)) {
+    throw new Error("A valid role is required.");
+  }
+
+  const serviceSupabase = requireServiceSupabase();
+  const { data, error } = await serviceSupabase.auth.admin.inviteUserByEmail(email, {
+    data: { full_name: fullName },
+    ...(payload.redirectTo ? { redirectTo: payload.redirectTo } : {}),
+  });
+
+  if (error || !data.user?.id) {
+    throw new Error(error?.message || "Unable to send the invitation.");
+  }
+
+  try {
+    return await updateUserRole(supabase, {
+      userId: data.user.id,
+      roleKey: payload.roleKey,
+      displayName: fullName,
+      changedBy: payload.changedBy,
+    });
+  } catch (profileError) {
+    throw new Error(
+      `${profileError instanceof Error ? profileError.message : "Unable to save the application profile."} The invitation was sent; open Users & Access and assign the role again if the profile is missing.`,
+    );
+  }
+}
+
+export async function sendUserPasswordReset(userId: string, redirectTo?: string) {
+  const serviceSupabase = requireServiceSupabase();
+  const { data, error } = await serviceSupabase.auth.admin.getUserById(userId);
+
+  if (error || !data.user?.email) {
+    throw new Error(error?.message || "Unable to load the user for password reset.");
+  }
+
+  const { data: resetData, error: resetError } = await serviceSupabase.auth.resetPasswordForEmail(data.user.email, {
+    ...(redirectTo ? { redirectTo } : {}),
+  });
+
+  if (resetError) {
+    throw new Error(resetError.message || "Unable to send the password reset email.");
+  }
+
+  void resetData;
+  return { ok: true as const, emailSent: true as const };
+}
+
+export async function resendUserInvite(
+  supabase: SupabaseClient<Database>,
+  payload: { userId: string; redirectTo?: string },
+) {
+  const serviceSupabase = requireServiceSupabase();
+  const { data, error } = await serviceSupabase.auth.admin.getUserById(payload.userId);
+
+  if (error || !data.user) {
+    throw new Error(error?.message || "Unable to load the user for invite resend.");
+  }
+
+  const email = data.user.email?.trim() ?? "";
+  if (!email) {
+    throw new Error("This Auth user does not have an email address.");
+  }
+
+  const { data: roleRow, error: roleError } = await supabase
+    .from("app_user_roles")
+    .select("is_active, display_name")
+    .eq("user_id", payload.userId)
+    .maybeSingle();
+
+  if (roleError) {
+    throw new Error(roleError.message || "Unable to load the application profile.");
+  }
+
+  const snapshot = toAuthAccessSnapshot(data.user, roleRow?.is_active ?? null);
+  if (!canResendAuthInvite({ ...snapshot, email })) {
+    throw new Error("Invite can only be resent for users who have not yet accepted their invitation.");
+  }
+
+  const displayName =
+    (typeof roleRow?.display_name === "string" ? roleRow.display_name.trim() : "") ||
+    (typeof data.user.user_metadata?.full_name === "string" ? data.user.user_metadata.full_name.trim() : "");
+
+  const { data: inviteData, error: inviteError } = await serviceSupabase.auth.admin.inviteUserByEmail(email, {
+    ...(displayName ? { data: { full_name: displayName } } : {}),
+    ...(payload.redirectTo ? { redirectTo: payload.redirectTo } : {}),
+  });
+
+  if (inviteError || !inviteData.user) {
+    throw new Error(inviteError?.message || "Unable to resend the invitation.");
+  }
+
+  void inviteData.user;
+  return { ok: true as const, emailSent: true as const };
 }
 
 export async function listRoles(supabase: SupabaseClient<Database>) {

@@ -7,8 +7,8 @@ import { useCurrentUser } from "@/lib/auth/use-current-user";
 
 const cards = [
   {
-    title: "Users",
-    description: "Manage authenticated users and role assignment.",
+    title: "Users & Access",
+    description: "Manage authenticated users, invitations, and role assignment.",
     href: "/dashboard/settings/users",
   },
   {
