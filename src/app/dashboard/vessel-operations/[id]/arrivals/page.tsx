@@ -13,9 +13,14 @@ import { PrintReportLayout } from "@/components/print/print-report-layout";
 import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
 import { ConfirmReceptionModal } from "../components/confirm-reception-modal";
+import { BulkConfirmReceptionModal, type BulkReceptionFormState } from "../components/bulk-confirm-reception-modal";
 import { VesselArrivalTrailerActions } from "../components/vessel-arrival-trailer-actions";
 import { VesselOperationalNotesEditor } from "../components/vessel-operational-notes-editor";
-import { useVesselReception } from "../hooks/use-vessel-reception";
+import {
+  confirmVesselTrailersReceptionSequentially,
+  loadAvailableCompoundPositionCount,
+  useVesselReception,
+} from "../hooks/use-vessel-reception";
 import { markVesselTrailerDischarged } from "@/lib/operations/mark-vessel-trailer-discharged";
 import { loadVesselArrivalsReportData } from "@/lib/reports/report-data";
 import { supabase } from "@/lib/supabase";
@@ -180,6 +185,19 @@ function VesselArrivalsPageContent() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isSavingOperationalNotes, setIsSavingOperationalNotes] = useState(false);
+  const [selectedReceptionIds, setSelectedReceptionIds] = useState<string[]>([]);
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkResult, setBulkResult] = useState<{
+    selectedCount: number;
+    succeededCount: number;
+    failed: Array<{ trailerId: string; trailerNumber: string | null; message: string }>;
+  } | null>(null);
+  const [bulkForm, setBulkForm] = useState<BulkReceptionFormState>({
+    destination: "compound",
+    loadStatus: "",
+  });
 
   const loadArrivals = useCallback(async () => {
     if (!operationId) {
@@ -297,6 +315,89 @@ function VesselArrivalsPageContent() {
       return true;
     });
   }, [customDate, dateFilter, operation?.expected_arrival_at, priorityFilter, searchText, statusFilter, trailers]);
+
+  const eligibleReceptionTrailers = useMemo(
+    () => trailers.filter((trailer) => canConfirmVesselTrailerReception(trailer, operation)),
+    [operation, trailers],
+  );
+  const visibleEligibleReceptionTrailers = useMemo(
+    () => visibleTrailers.filter((trailer) => canConfirmVesselTrailerReception(trailer, operation)),
+    [operation, visibleTrailers],
+  );
+  const selectedReceptionTrailers = useMemo(
+    () => eligibleReceptionTrailers.filter((trailer) => selectedReceptionIds.includes(trailer.id)),
+    [eligibleReceptionTrailers, selectedReceptionIds],
+  );
+
+  const toggleReceptionSelection = useCallback((trailer: VesselOperationTrailerRecord) => {
+    if (!canConfirmVesselTrailerReception(trailer, operation)) {
+      return;
+    }
+
+    setSelectedReceptionIds((current) =>
+      current.includes(trailer.id) ? current.filter((id) => id !== trailer.id) : [...current, trailer.id],
+    );
+  }, [operation]);
+
+  const selectAllEligibleReception = useCallback(() => {
+    setSelectedReceptionIds(visibleEligibleReceptionTrailers.map((trailer) => trailer.id));
+  }, [visibleEligibleReceptionTrailers]);
+
+  const clearReceptionSelection = useCallback(() => {
+    setSelectedReceptionIds([]);
+  }, []);
+
+  const handleBulkReception = useCallback(async () => {
+    if (!operation || selectedReceptionTrailers.length === 0) {
+      return;
+    }
+
+    if (!bulkForm.loadStatus) {
+      setBulkError("Choose Loaded or Empty before completing reception.");
+      return;
+    }
+
+    setIsBulkSubmitting(true);
+    setBulkError(null);
+
+    try {
+      if (bulkForm.destination === "compound") {
+        const available = await loadAvailableCompoundPositionCount();
+        if (available < selectedReceptionTrailers.length) {
+          setBulkError(
+            `Cannot receive ${selectedReceptionTrailers.length} trailers into Compound: only ${available} positions are available. Use Waiting Compound or reduce the selection.`,
+          );
+          return;
+        }
+      }
+
+      const result = await confirmVesselTrailersReceptionSequentially({
+        trailers: selectedReceptionTrailers,
+        operation,
+        destination: bulkForm.destination,
+        loadStatus: bulkForm.loadStatus,
+      });
+
+      await loadArrivals();
+      setIsBulkModalOpen(false);
+      setBulkResult({
+        selectedCount: result.selectedCount,
+        succeededCount: result.succeeded.length,
+        failed: result.failed,
+      });
+
+      if (result.failed.length === 0) {
+        setSelectedReceptionIds([]);
+        setSuccess(`Bulk Reception: ${result.succeeded.length} received successfully.`);
+      } else {
+        setSelectedReceptionIds(result.failed.map((item) => item.trailerId));
+      }
+    } catch (bulkErr) {
+      setBulkError(bulkErr instanceof Error ? bulkErr.message : "Unable to confirm bulk reception.");
+    } finally {
+      setIsBulkSubmitting(false);
+    }
+  }, [bulkForm.destination, bulkForm.loadStatus, loadArrivals, operation, selectedReceptionTrailers]);
 
   const handleMarkArrived = useCallback(
     async (trailer: VesselOperationTrailerRecord) => {
@@ -585,6 +686,21 @@ function VesselArrivalsPageContent() {
 
         {error ? <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</div> : null}
         {success ? <SuccessToast message={success} onClose={() => setSuccess(null)} /> : null}
+        {bulkResult ? (
+          <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-4 text-sm text-slate-100">
+            <p className="font-semibold text-white">Bulk Reception</p>
+            <p className="mt-1">{bulkResult.selectedCount} selected</p>
+            <p className="mt-1">{bulkResult.succeededCount} received successfully</p>
+            <p className="mt-1">{bulkResult.failed.length} failed</p>
+            {bulkResult.failed.length > 0 ? (
+              <ul className="mt-2 space-y-1 text-rose-200">
+                {bulkResult.failed.map((item) => (
+                  <li key={item.trailerId}>{item.trailerNumber ?? "Trailer"} — {item.message}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
 
         <section className="rounded-3xl border border-white/10 bg-slate-900/70 p-4 shadow-lg shadow-black/20 backdrop-blur sm:p-5">
           <VesselOperationalNotesEditor
@@ -668,6 +784,31 @@ function VesselArrivalsPageContent() {
           </div>
         </section>
 
+        {visibleEligibleReceptionTrailers.length > 0 ? (
+          <section className="rounded-3xl border border-white/10 bg-slate-900/70 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              <button type="button" onClick={selectAllEligibleReception} className="min-h-12 rounded-2xl border border-white/10 bg-slate-800 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-700">
+                Select All Eligible
+              </button>
+              <button type="button" onClick={clearReceptionSelection} className="min-h-12 rounded-2xl border border-white/10 bg-slate-800 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-700">
+                Clear Selection
+              </button>
+              {selectedReceptionTrailers.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkError(null);
+                    setIsBulkModalOpen(true);
+                  }}
+                  className="min-h-12 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                >
+                  Bulk Confirm Reception ({selectedReceptionTrailers.length})
+                </button>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
         {(operation.list_status ?? "draft") !== "confirmed" ? (
           <div className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-5 text-sm text-amber-100">
             Vessel list is not confirmed. Confirm the list on the Vessel Operation page before trailers appear as available.
@@ -696,6 +837,16 @@ function VesselArrivalsPageContent() {
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
+                        {canConfirmReception ? (
+                          <label className="inline-flex min-h-11 items-center gap-2 rounded-2xl border border-white/10 bg-slate-950/70 px-3 py-2 text-sm text-slate-100">
+                            <input
+                              type="checkbox"
+                              checked={selectedReceptionIds.includes(trailer.id)}
+                              onChange={() => toggleReceptionSelection(trailer)}
+                            />
+                            Select
+                          </label>
+                        ) : null}
                         <h2 className="text-2xl font-bold text-white">
                           {trailer.trailer_id ? (
                             <Link href={`/dashboard/trailers/${trailer.trailer_id}`} className="underline decoration-cyan-400/60 underline-offset-2 hover:text-cyan-200">
@@ -758,6 +909,22 @@ function VesselArrivalsPageContent() {
         onConfirm={reception.submitReception}
         onFieldChange={reception.updateField}
         trailer={reception.selectedTrailer}
+      />
+
+      <BulkConfirmReceptionModal
+        error={bulkError}
+        formState={bulkForm}
+        isOpen={isBulkModalOpen}
+        isSubmitting={isBulkSubmitting}
+        selectedCount={selectedReceptionTrailers.length}
+        onClose={() => {
+          if (!isBulkSubmitting) {
+            setIsBulkModalOpen(false);
+            setBulkError(null);
+          }
+        }}
+        onConfirm={handleBulkReception}
+        onFieldChange={(field, value) => setBulkForm((current) => ({ ...current, [field]: value }))}
       />
 
       <TrailerHistoryDrawer

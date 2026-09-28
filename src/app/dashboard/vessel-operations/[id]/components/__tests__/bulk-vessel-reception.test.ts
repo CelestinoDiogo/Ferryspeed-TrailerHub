@@ -1,0 +1,83 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { canConfirmVesselTrailerReception } from "@/lib/vessel-operations";
+
+const arrivalsPage = readFileSync(
+  path.resolve(process.cwd(), "src/app/dashboard/vessel-operations/[id]/arrivals/page.tsx"),
+  "utf8",
+);
+const receptionHook = readFileSync(
+  path.resolve(process.cwd(), "src/app/dashboard/vessel-operations/[id]/hooks/use-vessel-reception.ts"),
+  "utf8",
+);
+const bulkModal = readFileSync(
+  path.resolve(process.cwd(), "src/app/dashboard/vessel-operations/[id]/components/bulk-confirm-reception-modal.tsx"),
+  "utf8",
+);
+const mobileService = readFileSync(
+  path.resolve(process.cwd(), "src/lib/mobile/mobile-actions-service.ts"),
+  "utf8",
+);
+const boatCheckListPage = readFileSync(
+  path.resolve(process.cwd(), "src/app/dashboard/vessel-operations/[id]/boat-check/page.tsx"),
+  "utf8",
+);
+const boatCheckDetailPage = readFileSync(
+  path.resolve(process.cwd(), "src/app/dashboard/vessel-operations/[id]/boat-check/[vesselTrailerId]/page.tsx"),
+  "utf8",
+);
+const actionsSource = readFileSync(
+  path.resolve(process.cwd(), "src/app/dashboard/vessel-operations/[id]/components/vessel-arrival-trailer-actions.tsx"),
+  "utf8",
+);
+
+describe("bulk vessel reception contracts", () => {
+  it("only allows selection of reception-eligible trailers and keeps individual Confirm Reception", () => {
+    expect(arrivalsPage).toContain("canConfirmVesselTrailerReception(trailer, operation)");
+    expect(arrivalsPage).toContain("Select All Eligible");
+    expect(arrivalsPage).toContain("Clear Selection");
+    expect(arrivalsPage).toContain("Bulk Confirm Reception");
+    expect(arrivalsPage).toContain("onConfirmReception={() => void reception.openReception(trailer)}");
+    expect(actionsSource).toContain("Confirm Reception");
+    expect(canConfirmVesselTrailerReception({ arrival_status: "expected", arrival_record_id: null, status: "expected" })).toBe(false);
+    expect(canConfirmVesselTrailerReception({ arrival_status: "arrived", arrival_record_id: "already", status: "arrived" })).toBe(false);
+    expect(canConfirmVesselTrailerReception({ arrival_status: "arrived", arrival_record_id: null, status: "arrived" })).toBe(true);
+  });
+
+  it("reuses the canonical reception function sequentially and maps Waiting Compound to awaiting_position", () => {
+    expect(receptionHook).toContain("export async function confirmVesselTrailerReception");
+    expect(receptionHook).toContain("confirm_vessel_trailer_arrival");
+    expect(receptionHook).toContain('p_destination: destination === "hold" ? "awaiting_position" : destination');
+    expect(receptionHook).toContain("for (const trailer of input.trailers)");
+    expect(receptionHook).toContain("await confirmVesselTrailerReception");
+    expect(receptionHook).not.toContain("Promise.all(input.trailers");
+    expect(receptionHook).not.toContain("Promise.all(selected");
+    expect(bulkModal).toContain("Waiting Compound");
+    expect(bulkModal).toContain('onFieldChange("destination", "hold")');
+    expect(arrivalsPage).toContain("loadAvailableCompoundPositionCount");
+    expect(arrivalsPage).toContain("confirmVesselTrailersReceptionSequentially");
+    const bulkHandlerAt = arrivalsPage.indexOf("const handleBulkReception");
+    expect(bulkHandlerAt).toBeGreaterThan(0);
+    expect(arrivalsPage.indexOf("loadAvailableCompoundPositionCount", bulkHandlerAt)).toBeGreaterThan(bulkHandlerAt);
+    expect(arrivalsPage.indexOf("confirmVesselTrailersReceptionSequentially", bulkHandlerAt)).toBeGreaterThan(
+      arrivalsPage.indexOf("loadAvailableCompoundPositionCount", bulkHandlerAt),
+    );
+  });
+
+  it("aborts Compound bulk before the first write when positions are insufficient", () => {
+    expect(arrivalsPage).toContain("Use Waiting Compound or reduce the selection.");
+    expect(arrivalsPage).toContain("if (available < selectedReceptionTrailers.length)");
+    expect(arrivalsPage).toContain("return;");
+  });
+
+  it("does not add trailer_activity_log writes and keeps Vessel Mobile discharge-only", () => {
+    expect(receptionHook).not.toContain("trailer_activity_log");
+    expect(mobileService).not.toContain("confirm_vessel_trailer_arrival");
+    expect(mobileService).toContain("markVesselTrailerDischarged");
+    expect(boatCheckListPage).not.toContain("confirmVesselTrailersReceptionSequentially");
+    expect(boatCheckListPage).toContain("canStartVesselTrailerInspection");
+    expect(boatCheckDetailPage).not.toContain("confirmVesselTrailersReceptionSequentially");
+    expect(boatCheckDetailPage).toContain("canStartInspectionNow");
+  });
+});

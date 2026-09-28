@@ -30,6 +30,7 @@ import {
   normalizeExportAllocationRecord,
   type ExportAllocationRecord,
 } from "@/lib/export-allocation";
+import { isMaintenanceOperationalStatus } from "@/lib/operations/trailer-current-state";
 import {
   acknowledgeOperationalAlert,
   dismissOperationalAlert,
@@ -49,9 +50,9 @@ import {
   isDashboardSafetyAlert,
   summarizeDashboardSafetyAlerts,
 } from "@/lib/dashboard-safety-alerts";
-import {
-  buildStoppedCompoundTrailers,
-} from "@/lib/reports/stopped-compound-trailers";
+import { fetchAllPagedRows } from "@/lib/reports/historical-lists-query";
+import { toOperationalLocalDateKey } from "@/lib/reports/operational-summary";
+import { loadStoppedCompoundTrailers } from "@/lib/reports/stopped-compound-trailers-query";
 
 type DashboardStats = {
   totalTrailers: number;
@@ -207,16 +208,6 @@ const buildSectionError = (section: string, error: SupabaseErrorShape) => {
     .join(" | ");
 
   return `[Dashboard:${section}] ${baseMessage}${extra ? ` (${extra})` : ""}`;
-};
-
-const getDateKey = (value?: string | null) => {
-  if (!value) return null;
-
-  try {
-    return new Date(value).toISOString().split("T")[0];
-  } catch {
-    return null;
-  }
 };
 
 const getPrintedDateTime = () =>
@@ -463,52 +454,73 @@ export function TrailerDashboard() {
         const todayKey = getLocalDateInputValue();
 
         const [
-          { data, error: supabaseError },
+          trailers,
           { data: eventsData, error: eventsError },
-          { data: deliveriesData, error: deliveriesError },
-          { data: waitingData },
-          { data: exportAllocationsData, error: exportAllocationsError },
-          { data: vesselData, error: vesselError },
-          { data: vesselTrailerData, error: vesselTrailerError },
+          deliveriesTodayRows,
+          waitingCollectionRows,
+          exportAllocationsData,
+          vesselData,
+          vesselTrailerData,
           { data: latestStockCheckData, error: latestStockCheckError },
+          stoppedTrailers,
         ] =
           await Promise.all([
-            supabase.from("trailers").select("id, trailer_number, load_status, operational_status, arrival_date, departure_date, compound_position, customer, load_description, trailer_source, external_company, external_reference, is_local, created_at"),
+            fetchAllPagedRows<TrailerRecord>((from, to) =>
+              supabase
+                .from("trailers")
+                .select("id, trailer_number, load_status, operational_status, arrival_date, departure_date, compound_position, customer, load_description, trailer_source, external_company, external_reference, is_local, created_at")
+                .range(from, to),
+            ),
             supabase
               .from("trailer_events")
               .select("id, trailer_number, event_type, event_description, created_at")
               .order("created_at", { ascending: false })
               .limit(10),
-            supabase
-              .from("delivery_bookings")
-              .select(
-                `id, trailer_id, delivery_date, delivery_time, customer, consignee,
-                 delivery_location, booking_reference, status,
-                 trailers(trailer_number)`
-              )
-              .eq("delivery_date", todayKey!)
-              .order("delivery_time", { ascending: true })
-              .limit(5),
-            supabase
-              .from("delivery_bookings")
-              .select("id, trailer_id, status, delivery_date, delivered_at, waiting_collection_since, collection_due_date, collected_at, trailers(trailer_number)")
-              .in("status", ["on_delivery", "waiting_collection", "delivered"]),
-            supabase
-              .from("export_allocations")
-              .select("id, trailer_id, status, expected_return_at, shipped_at, updated_at"),
-            supabase
-              .from("vessel_operations")
-              .select("id, vessel_name, sailing_reference, expected_arrival_at, actual_arrival_at, status, created_at")
-              .order("expected_arrival_at", { ascending: true }),
-            supabase
-              .from("vessel_operation_trailers")
-              .select("id, has_temperature_alert, has_damage, inspection_completed_at, arrival_status, status"),
+            fetchAllPagedRows((from, to) =>
+              supabase
+                .from("delivery_bookings")
+                .select(
+                  `id, trailer_id, delivery_date, delivery_time, customer, consignee,
+                   delivery_location, booking_reference, status,
+                   trailers(trailer_number)`
+                )
+                .eq("delivery_date", todayKey!)
+                .order("delivery_time", { ascending: true })
+                .range(from, to),
+            ),
+            fetchAllPagedRows((from, to) =>
+              supabase
+                .from("delivery_bookings")
+                .select("id, trailer_id, status, delivery_date, delivered_at, waiting_collection_since, collection_due_date, collected_at, trailers(trailer_number)")
+                .in("status", ["on_delivery", "waiting_collection", "delivered"])
+                .range(from, to),
+            ),
+            fetchAllPagedRows((from, to) =>
+              supabase
+                .from("export_allocations")
+                .select("id, trailer_id, status, expected_return_at, shipped_at, updated_at")
+                .range(from, to),
+            ),
+            fetchAllPagedRows<VesselOperationCard>((from, to) =>
+              supabase
+                .from("vessel_operations")
+                .select("id, vessel_name, sailing_reference, expected_arrival_at, actual_arrival_at, status, created_at")
+                .order("expected_arrival_at", { ascending: true })
+                .range(from, to),
+            ),
+            fetchAllPagedRows<VesselTrailerAlertRow>((from, to) =>
+              supabase
+                .from("vessel_operation_trailers")
+                .select("id, has_temperature_alert, has_damage, inspection_completed_at, arrival_status, status")
+                .range(from, to),
+            ),
             supabase
               .from("compound_stock_checks")
               .select("id, started_at, status")
               .eq("status", "in_progress")
               .order("started_at", { ascending: false })
               .limit(1),
+            loadStoppedCompoundTrailers(supabase),
           ]);
 
         if (shouldLogDashboardTiming) {
@@ -516,37 +528,31 @@ export function TrailerDashboard() {
           console.info("[dashboard-timing] phase=supabase_reads duration_ms=" + Math.round(supabaseReadEnd - supabaseReadStart));
         }
 
-        if (supabaseError) throw new Error(buildSectionError("trailers", supabaseError));
         if (eventsError) throw new Error(buildSectionError("trailer_events", eventsError));
-        if (deliveriesError) throw new Error(buildSectionError("delivery_bookings", deliveriesError));
-        if (exportAllocationsError) throw new Error(buildSectionError("export_allocations", exportAllocationsError));
-        if (vesselError) throw new Error(buildSectionError("vessel_operations", vesselError));
-        if (vesselTrailerError) throw new Error(buildSectionError("vessel_operation_trailers", vesselTrailerError));
         if (latestStockCheckError) throw new Error(buildSectionError("compound_stock_checks", latestStockCheckError));
 
         const kpiAggregationStart = typeof performance !== "undefined" ? performance.now() : Date.now();
 
-        const trailers = (data ?? []) as TrailerRecord[];
         setArrivalsTodayCount(
-          trailers.filter((item) => getDateKey(item.arrival_date) === todayKey).length,
+          trailers.filter((item) => toOperationalLocalDateKey(item.arrival_date) === todayKey).length,
         );
         setDeparturesTodayCount(
-          trailers.filter((item) => getDateKey(item.departure_date) === todayKey).length,
+          trailers.filter((item) => toOperationalLocalDateKey(item.departure_date) === todayKey).length,
         );
 
-        const allVesselOperations = (vesselData ?? []) as VesselOperationCard[];
+        const allVesselOperations = vesselData;
         setVesselOpsTodayCount(
           allVesselOperations.filter((operation) => isVesselOperationScheduledOnLocalDate(operation, todayKey)).length,
         );
 
-        const exportAllocations = ((exportAllocationsData ?? []) as ExportAllocationRecord[]).map((row) =>
+        const exportAllocations = (exportAllocationsData as ExportAllocationRecord[]).map((row) =>
           normalizeExportAllocationRecord(row),
         );
         const activeExportAllocations = exportAllocations.filter((item) => isExportAllocationActive(item.status));
         setActiveExportAllocationsCount(activeExportAllocations.length);
         const activeExportStatusByTrailerId = buildActiveExportStatusByTrailerId(activeExportAllocations);
         const activeDeliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(
-          ((waitingData ?? []) as Array<{ trailer_id?: string | null; status?: string | null }>),
+          (waitingCollectionRows as Array<{ trailer_id?: string | null; status?: string | null }>),
         );
         const visibleTrailers = trailers.filter((trailer) =>
           trailer.is_local === true || isTrailerEligibleForCompoundViews(trailer, activeExportStatusByTrailerId.get(trailer.id), activeDeliveryStatusByTrailerId.get(trailer.id)),
@@ -563,10 +569,6 @@ export function TrailerDashboard() {
         const compoundInventoryTrailers = compoundTrailers.filter((item) =>
           isTrailerPresentInCompoundInventory(item, activeExportStatusByTrailerId.get(item.id), activeDeliveryStatusByTrailerId.get(item.id)),
         );
-        const stoppedTrailers = buildStoppedCompoundTrailers(compoundInventoryTrailers, {
-          exportStatusByTrailerId: activeExportStatusByTrailerId,
-          deliveryStatusByTrailerId: activeDeliveryStatusByTrailerId,
-        });
         setStoppedTrailersCount(stoppedTrailers.length);
 
         const trailersWithActiveExportAllocation = new Set<string>(
@@ -610,7 +612,7 @@ export function TrailerDashboard() {
         setEvents((eventsData ?? []) as TrailerEvent[]);
 
         // Enrich deliveries with trailer numbers
-        const enrichedDeliveries = ((deliveriesData ?? []) as Array<Record<string, unknown>>).map((booking) => {
+        const enrichedDeliveries = (deliveriesTodayRows as Array<Record<string, unknown>>).map((booking) => {
           const joinedTrailer = booking["trailers"] as Record<string, unknown> | null;
           return {
             ...booking,
@@ -620,7 +622,7 @@ export function TrailerDashboard() {
         setTodayDeliveries(enrichedDeliveries as DeliveryBooking[]);
 
         // Waiting collection summary
-        const waitingList = ((waitingData ?? []) as Array<Record<string, unknown>>).filter((row) =>
+        const waitingList = (waitingCollectionRows as Array<Record<string, unknown>>).filter((row) =>
           isDeliveryPendingMandatoryCollection({
             status: (row["status"] as string | null) ?? "",
             collected_at: (row["collected_at"] as string | null) ?? null,
@@ -656,7 +658,7 @@ export function TrailerDashboard() {
         setWaitingCollection24hCount(waitingOver24h);
         setWaitingCollectionSummary({ count: waitingList.length, attentionRequiredCount, oldestTrailer, oldestDays: Math.floor(oldestHours / 24) });
 
-        const vesselTrailerRows = (vesselTrailerData ?? []) as VesselTrailerAlertRow[];
+        const vesselTrailerRows = vesselTrailerData;
         const awaitingInspection = vesselTrailerRows.filter(
           (row) => normalizeText(row.arrival_status) === "arrived" && !row.inspection_completed_at,
         ).length;
@@ -843,10 +845,7 @@ export function TrailerDashboard() {
   const awaitingPositionCount = activeCompoundTrailers.filter(
     (item) => !item.compound_position || item.compound_position.trim() === "",
   ).length;
-  const maintenanceCount = activeCompoundTrailers.filter((item) => {
-    const status = normalizeLoadStatus(item.load_status);
-    return status !== "" && status !== "empty" && status !== "loaded";
-  }).length;
+  const maintenanceCount = activeCompoundTrailers.filter((item) => isMaintenanceOperationalStatus(item.operational_status)).length;
 
   const programmeCards = [
     { label: "Executive Dashboard", subtitle: "Analytics", value: "BI", href: "/dashboard/business-intelligence", icon: <BarChart3 className="h-6 w-6" /> },
@@ -1041,7 +1040,7 @@ export function TrailerDashboard() {
                 <span className="text-xl font-semibold text-slate-950">{isLoading ? "..." : awaitingPositionCount}</span>
               </div>
               <div className="flex items-center justify-between border-b border-slate-100 py-2">
-                <span className="text-sm text-slate-600">Empty Trailers</span>
+                <span className="text-sm text-slate-600">Available Empty</span>
                 <span className="text-xl font-semibold text-slate-950">{isLoading ? "..." : stats.availableEmptyTrailers}</span>
               </div>
               <div className="flex items-center justify-between border-b border-slate-100 py-2">

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
-import { fetchByIdChunks } from "@/lib/reports/historical-lists-query";
+import { fetchAllPagedRows, fetchByIdChunks } from "@/lib/reports/historical-lists-query";
 import { resolveHistoricalOwnership, type HistoricalOwnershipSnapshot } from "@/lib/reports/historical-trailer-ownership";
 import {
   mapArrivalEvent,
@@ -159,35 +159,68 @@ const queryStage = async <T>(
   }
 };
 
+const queryPagedStage = async <T>(
+  stage: OperationalSummaryQueryStage,
+  runPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+): Promise<T[]> => {
+  try {
+    return await fetchAllPagedRows(async (from, to) => {
+      try {
+        const { data, error } = await runPage(from, to);
+        if (error) {
+          throw throwOperationalSummaryQueryError(stage, error);
+        }
+        return { data, error: null };
+      } catch (caught) {
+        if (caught instanceof OperationalSummaryLoadError) {
+          throw caught;
+        }
+        throw throwOperationalSummaryQueryError(stage, caught);
+      }
+    });
+  } catch (caught) {
+    if (caught instanceof OperationalSummaryLoadError) {
+      throw caught;
+    }
+    throw throwOperationalSummaryQueryError(stage, caught);
+  }
+};
+
 export async function loadOperationalSummaryEvents(supabase: ReportSupabase): Promise<OperationalSummaryEvent[]> {
   const [vesselRows, operationRows, departureRows, bookingRows, exportRows] = await Promise.all([
-    queryStage("vessel_trailers", () =>
+    queryPagedStage("vessel_trailers", (from, to) =>
       supabase
         .from("vessel_operation_trailers")
         .select(
           "id, trailer_number, customer, booking_reference, load_status, planning_notes, arrived_at, arrival_confirmed_at, arrival_status, status, cancelled_at, no_show_at, vessel_operation_id, ownership_type, trailer_source, external_company",
-        ),
+        )
+        .range(from, to),
     ),
-    queryStage("vessel_operations", () => supabase.from("vessel_operations").select("id, vessel_name, origin_port")),
-    queryStage("departures", () =>
+    queryPagedStage("vessel_operations", (from, to) =>
+      supabase.from("vessel_operations").select("id, vessel_name, origin_port").range(from, to),
+    ),
+    queryPagedStage("departures", (from, to) =>
       supabase
         .from("trailers")
         .select(
           "id, trailer_number, departure_date, departure_time, customer, load_status, notes, operational_status, trailer_source, external_company, is_local, source_vessel_operation_trailer_id",
         )
-        .not("departure_date", "is", null),
+        .not("departure_date", "is", null)
+        .range(from, to),
     ),
-    queryStage("delivery_bookings", () =>
+    queryPagedStage("delivery_bookings", (from, to) =>
       supabase
         .from("delivery_bookings")
         .select(
           "id, trailer_id, customer, booking_reference, delivery_location, status, delivered_at, collected_at, notes, driver:drivers(display_name), trailers(trailer_number, trailer_source, external_company, is_local, source_vessel_operation_trailer_id)",
-        ),
+        )
+        .range(from, to),
     ),
-    queryStage("export_allocations", () =>
+    queryPagedStage("export_allocations", (from, to) =>
       supabase
         .from("export_allocations")
-        .select("id, trailer_id, trailer_number, customer, booking_reference, haulier, status, collected_loaded_at, cancelled_at, notes"),
+        .select("id, trailer_id, trailer_number, customer, booking_reference, haulier, status, collected_loaded_at, cancelled_at, notes")
+        .range(from, to),
     ),
   ]);
 

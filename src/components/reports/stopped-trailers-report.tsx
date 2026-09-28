@@ -8,16 +8,7 @@ import { PrintHeader } from "@/components/print/print-header";
 import { PrintReportLayout } from "@/components/print/print-report-layout";
 import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
-import { DELIVERY_BOOKING_RELEASE_STATUS_QUERY } from "@/lib/delivery-booking-availability";
 import {
-  buildActiveDeliveryStatusByTrailerId,
-  buildActiveExportStatusByTrailerId,
-  isExportAllocationActive,
-  normalizeExportAllocationRecord,
-  type ExportAllocationRecord,
-} from "@/lib/export-allocation";
-import {
-  buildStoppedCompoundTrailers,
   filterStoppedCompoundTrailers,
   formatStoppedDuration,
   stoppedAgeBandLabel,
@@ -25,6 +16,7 @@ import {
   type StoppedCompoundLoadFilter,
   type StoppedCompoundTrailerRecord,
 } from "@/lib/reports/stopped-compound-trailers";
+import { loadStoppedCompoundTrailers } from "@/lib/reports/stopped-compound-trailers-query";
 import { supabase } from "@/lib/supabase";
 import { getTrailerOwnershipBadgeLabel, type TrailerOwnershipType } from "@/lib/trailer-ownership";
 
@@ -60,67 +52,7 @@ export function StoppedTrailersReport() {
       setIsLoading(true);
       setError(null);
       try {
-        const [
-          { data: trailerRows, error: trailerError },
-          { data: exportRows, error: exportError },
-          { data: bookingRows, error: bookingError },
-          { data: activityRows, error: activityError },
-        ] = await Promise.all([
-          supabase
-            .from("trailers")
-            .select("id, trailer_number, compound_position, load_status, customer, trailer_source, external_company, is_local, arrival_date, created_at, departure_date, operational_status")
-            .is("departure_date", null),
-          supabase.from("export_allocations").select("id, trailer_id, status, booking_reference, haulier, customer"),
-          supabase
-            .from("delivery_bookings")
-            .select("id, trailer_id, status, booking_reference, customer, delivery_location")
-            .not("status", "in", DELIVERY_BOOKING_RELEASE_STATUS_QUERY),
-          supabase
-            .from("trailer_activity_log")
-            .select("trailer_id, normalized_trailer_number, event_type, created_at")
-            .in("event_type", ["compound_entered", "compound_position_changed", "arrived", "vessel_arrived"])
-            .order("created_at", { ascending: true })
-            .limit(5000),
-        ]);
-
-        if (trailerError) throw trailerError;
-        if (exportError) throw exportError;
-        if (bookingError) throw bookingError;
-        if (activityError) throw activityError;
-
-        const exportAllocations = ((exportRows ?? []) as ExportAllocationRecord[]).map((row) => normalizeExportAllocationRecord(row));
-        const activeExportAllocations = exportAllocations.filter((item) => isExportAllocationActive(item.status));
-        const exportStatusByTrailerId = buildActiveExportStatusByTrailerId(activeExportAllocations);
-        const deliveryStatusByTrailerId = buildActiveDeliveryStatusByTrailerId(bookingRows ?? []);
-
-        const jobsByTrailerId = new Map<string, string>();
-        for (const booking of bookingRows ?? []) {
-          if (!booking.trailer_id || jobsByTrailerId.has(booking.trailer_id)) continue;
-          jobsByTrailerId.set(
-            booking.trailer_id,
-            [booking.booking_reference, booking.customer, booking.delivery_location, booking.status]
-              .filter(Boolean)
-              .join(" · "),
-          );
-        }
-        for (const allocation of activeExportAllocations) {
-          if (!allocation.trailer_id || jobsByTrailerId.has(allocation.trailer_id)) continue;
-          jobsByTrailerId.set(
-            allocation.trailer_id,
-            ["Export", allocation.booking_reference, allocation.customer, allocation.haulier, allocation.status]
-              .filter(Boolean)
-              .join(" · "),
-          );
-        }
-
-        setRecords(
-          buildStoppedCompoundTrailers(trailerRows ?? [], {
-            exportStatusByTrailerId,
-            deliveryStatusByTrailerId,
-            activityRows: activityRows ?? [],
-            jobsByTrailerId,
-          }),
-        );
+        setRecords(await loadStoppedCompoundTrailers(supabase));
       } catch (loadError) {
         setError(loadError instanceof Error ? loadError.message : "Unable to load stopped trailers.");
       } finally {

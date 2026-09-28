@@ -71,6 +71,8 @@ const hasText = (value?: string | null) => Boolean((value ?? "").toString().trim
 const statusKey = (value?: string | null) =>
   (value ?? "").trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");
 
+export const isMaintenanceOperationalStatus = (value?: string | null) => statusKey(value) === "maintenance";
+
 export const hasValidCompoundBay = (value?: string | null) => {
   const trimmed = (value ?? "").trim().toUpperCase();
   const match = trimmed.match(/^(P|A)?0*(\d{1,2})$/);

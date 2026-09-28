@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
-import { HISTORICAL_LIST_ID_CHUNK } from "@/lib/reports/historical-lists-query";
+import { HISTORICAL_LIST_ID_CHUNK, HISTORICAL_LIST_PAGE_SIZE } from "@/lib/reports/historical-lists-query";
 import {
   formatOperationalSummaryLoadError,
   loadOperationalSummaryEvents,
@@ -17,10 +17,13 @@ type QueryResult = { data: unknown[] | null; error: unknown };
 
 class QueryChain {
   private usedIn = false;
+  private from = 0;
+  private to = Number.POSITIVE_INFINITY;
 
   constructor(
     private readonly resolveResult: (usedIn: boolean) => QueryResult,
     private readonly onIn?: (count: number) => void,
+    private readonly onRange?: (from: number, to: number) => void,
   ) {}
 
   select() {
@@ -28,6 +31,17 @@ class QueryChain {
   }
 
   not() {
+    return this;
+  }
+
+  order() {
+    return this;
+  }
+
+  range(from: number, to: number) {
+    this.from = from;
+    this.to = to;
+    this.onRange?.(from, to);
     return this;
   }
 
@@ -41,7 +55,11 @@ class QueryChain {
     onfulfilled?: ((value: QueryResult) => TResult1 | PromiseLike<TResult1>) | null,
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
   ) {
-    return Promise.resolve(this.resolveResult(this.usedIn)).then(onfulfilled ?? undefined, onrejected ?? undefined);
+    const resolved = this.resolveResult(this.usedIn);
+    const result: QueryResult = resolved.error || !resolved.data
+      ? resolved
+      : { data: resolved.data.slice(this.from, this.to === Number.POSITIVE_INFINITY ? undefined : this.to + 1), error: null };
+    return Promise.resolve(result).then(onfulfilled ?? undefined, onrejected ?? undefined);
   }
 }
 
@@ -245,6 +263,58 @@ describe("operational summary query diagnostics", () => {
       sourceOrDestination: "ISLANDER / POOLE",
     });
   });
+
+  it("pages vessel trailers past 1000 historical rows so a recent arrival remains visible", async () => {
+    const historical = Array.from({ length: HISTORICAL_LIST_PAGE_SIZE }, (_, index) => ({
+      id: `old-${index}`,
+      trailer_number: `OLD${index}`,
+      customer: null,
+      booking_reference: null,
+      load_status: null,
+      planning_notes: null,
+      arrived_at: null,
+      arrival_confirmed_at: null,
+      arrival_status: "expected",
+      status: "expected",
+      cancelled_at: null,
+      no_show_at: null,
+      vessel_operation_id: "op-old",
+      ownership_type: "company",
+      trailer_source: "company",
+      external_company: null,
+    }));
+    const recent = {
+      id: "vot-recent",
+      trailer_number: "FS-RECENT",
+      customer: "Customer A",
+      booking_reference: "BK-NEW",
+      load_status: "Loaded",
+      planning_notes: null,
+      arrived_at: "2026-08-21T08:00:00.000Z",
+      arrival_confirmed_at: "2026-08-21T09:15:00.000Z",
+      arrival_status: "arrived",
+      status: "arrived",
+      cancelled_at: null,
+      no_show_at: null,
+      vessel_operation_id: "op-1",
+      ownership_type: "company",
+      trailer_source: "company",
+      external_company: null,
+    };
+
+    const events = await loadOperationalSummaryEvents(
+      createClient({
+        vessel_trailers: { data: [...historical, recent], error: null },
+        vessel_operations: {
+          data: [{ id: "op-1", vessel_name: "ISLANDER", origin_port: "POOLE" }],
+          error: null,
+        },
+      }),
+    );
+
+    expect(events.map((event) => event.id)).toContain("arrival:vot-recent");
+    expect(events).toHaveLength(1);
+  });
 });
 
 describe("operational summary error-state UI", () => {
@@ -269,11 +339,15 @@ describe("operational summary error-state UI", () => {
     expect(source).toContain('[...summary.dailyRows, summary.dailyTotal]');
   });
 
-  it("chunks lookup ids using the Historical Lists helper instead of one unbounded in() filter", () => {
+  it("chunks lookup ids using the Historical Lists helper and pages primary sources", () => {
     const querySource = readFileSync(path.resolve(process.cwd(), "src/lib/reports/operational-summary-query.ts"), "utf8");
     expect(HISTORICAL_LIST_ID_CHUNK).toBe(200);
     expect(querySource).toContain("fetchByIdChunks(exportTrailerIds");
     expect(querySource).toContain("fetchByIdChunks(sourceIds");
-    expect(querySource).not.toContain("fetchAllPagedRows");
+    expect(querySource).toContain("fetchAllPagedRows");
+    expect(querySource).toContain("queryPagedStage(\"vessel_trailers\"");
+    expect(querySource).toContain("queryPagedStage(\"departures\"");
+    expect(querySource).toContain("queryPagedStage(\"delivery_bookings\"");
+    expect(querySource).toContain("queryPagedStage(\"export_allocations\"");
   });
 });

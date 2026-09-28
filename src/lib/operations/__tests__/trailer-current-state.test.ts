@@ -8,6 +8,7 @@ import {
   IN_COMPOUND_OPERATIONAL_STATUS,
   LOCAL_TRAILER_OPERATIONAL_STATUS,
   WAITING_LOADING_OPERATIONAL_STATUS,
+  isMaintenanceOperationalStatus,
   normalizeTrailerCurrentOperationalState,
   planTrailerCurrentStateRepair,
 } from "@/lib/operations/trailer-current-state";
@@ -201,6 +202,9 @@ describe("normalizeTrailerCurrentOperationalState", () => {
         operational_status: "Maintenance",
       }).changed,
     ).toBe(false);
+    expect(isMaintenanceOperationalStatus("Maintenance")).toBe(true);
+    expect(isMaintenanceOperationalStatus("maintenance")).toBe(true);
+    expect(isMaintenanceOperationalStatus("Loaded")).toBe(false);
   });
 
   it("does not use operational_status as Compound presence truth", () => {

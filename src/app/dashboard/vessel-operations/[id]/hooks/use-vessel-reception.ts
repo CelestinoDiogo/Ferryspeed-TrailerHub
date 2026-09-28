@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { fetchAllPagedRows } from "@/lib/reports/historical-lists-query";
 import { supabase } from "@/lib/supabase";
 import { syncTrailerCurrentOperationalState } from "@/lib/operations/trailer-current-state";
 import {
   canConfirmVesselTrailerReception,
+  COMPOUND_POSITIONS,
   getFirstAvailableCompoundPosition,
   logVesselSupabaseError,
   normalizeCompoundPosition,
@@ -122,27 +124,32 @@ const getExistingActiveTrailer = async (normalizedTrailerNumber: string) => {
 };
 
 const getOccupiedPositions = async (currentTrailerId?: string) => {
-  const query = supabase
-    .from("trailers")
-    .select("id, compound_position")
-    .is("departure_date", null)
-    .neq("is_local", true);
-
-  const { data, error } = currentTrailerId ? await query.neq("id", currentTrailerId) : await query;
-
-  if (error) {
-    throw error;
-  }
+  const rows = await fetchAllPagedRows<{ id: string; compound_position: string | null }>((from, to) => {
+    const query = supabase
+      .from("trailers")
+      .select("id, compound_position")
+      .is("departure_date", null)
+      .neq("is_local", true);
+    return (currentTrailerId ? query.neq("id", currentTrailerId) : query).range(from, to);
+  });
 
   const occupiedPositions = new Set<string>();
-  (data ?? []).forEach((item) => {
-    const normalizedPosition = normalizeCompoundPosition(item.compound_position as string | null | undefined);
+  rows.forEach((item) => {
+    const normalizedPosition = normalizeCompoundPosition(item.compound_position);
     if (normalizedPosition) {
       occupiedPositions.add(normalizedPosition);
     }
   });
 
   return occupiedPositions;
+};
+
+export const countAvailableCompoundPositions = (occupiedPositions: Set<string>) =>
+  COMPOUND_POSITIONS.filter((position) => !occupiedPositions.has(position)).length;
+
+export const loadAvailableCompoundPositionCount = async () => {
+  const occupiedPositions = await getOccupiedPositions();
+  return countAvailableCompoundPositions(occupiedPositions);
 };
 
 const getNextAvailableCompoundPosition = async (currentTrailerId?: string) => {
@@ -168,6 +175,167 @@ const getCurrentVesselTrailer = async (trailerId: string) => {
 
   return data as VesselTrailerSnapshot;
 };
+
+export type ConfirmVesselTrailerReceptionInput = {
+  vesselOperationTrailerId: string;
+  operation: VesselOperationRecord;
+  destination: VesselReceptionDestination;
+  loadStatus: VesselReceptionLoadStatus;
+  customer?: string;
+  notes?: string;
+};
+
+export type ConfirmVesselTrailerReceptionResult = {
+  message: string;
+  assignedPosition: string | null;
+  trailerNumber: string | null;
+};
+
+export async function confirmVesselTrailerReception(
+  input: ConfirmVesselTrailerReceptionInput,
+): Promise<ConfirmVesselTrailerReceptionResult> {
+  if (!input.loadStatus) {
+    throw new Error("Choose Loaded or Empty before completing reception.");
+  }
+
+  const currentTrailer = await getCurrentVesselTrailer(input.vesselOperationTrailerId);
+  if (!canConfirmVesselTrailerReception(currentTrailer, input.operation)) {
+    throw new Error(currentTrailer.arrival_record_id ? "Reception already confirmed for this trailer." : "Trailer is not available for reception.");
+  }
+
+  const normalizedTrailerNumber = normalizeTrailerNumber(currentTrailer.trailer_number);
+  if (!normalizedTrailerNumber) {
+    throw new Error("Trailer Number is required before reception can be confirmed.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const operatorName = await resolveOperatorName();
+  const existingTrailer = await getExistingActiveTrailer(normalizedTrailerNumber);
+  const previousPosition =
+    input.destination === "compound" && existingTrailer && existingTrailer.is_local !== true
+      ? normalizeCompoundPosition(existingTrailer.compound_position)
+      : null;
+
+  let automaticPosition: string | null = null;
+  if (input.destination === "compound") {
+    const firstAttempt = await getNextAvailableCompoundPosition(existingTrailer?.id);
+    automaticPosition = previousPosition ?? firstAttempt.nextAvailablePosition;
+
+    if (!automaticPosition) {
+      throw new Error("The Compound is full. No position is available.");
+    }
+
+    const availabilityCheck = await getNextAvailableCompoundPosition(existingTrailer?.id);
+    if (availabilityCheck.occupiedPositions.has(automaticPosition)) {
+      automaticPosition = getFirstAvailableCompoundPosition(availabilityCheck.occupiedPositions);
+    }
+
+    if (!automaticPosition) {
+      throw new Error("The Compound is full. No position is available.");
+    }
+
+    const retryCheck = await getNextAvailableCompoundPosition(existingTrailer?.id);
+    if (retryCheck.occupiedPositions.has(automaticPosition)) {
+      const retriedPosition = getFirstAvailableCompoundPosition(retryCheck.occupiedPositions);
+      if (!retriedPosition) {
+        throw new Error("The Compound is full. No position is available.");
+      }
+
+      automaticPosition = retriedPosition;
+    }
+  }
+
+  const destination = input.destination;
+  const confirmedPosition = destination === "compound" ? automaticPosition : null;
+
+  if (destination === "compound" && !confirmedPosition) {
+    throw new Error("No Compound position is available. The trailer should be placed in Awaiting Position.");
+  }
+
+  const customerValue = (input.customer ?? "").trim() || currentTrailer.customer?.trim() || existingTrailer?.customer?.trim() || null;
+  const ownership = resolveVesselReceptionOwnership({
+    ownershipType: currentTrailer.ownership_type,
+    vesselTrailerSource: currentTrailer.trailer_source,
+    vesselExternalCompany: currentTrailer.external_company,
+    currentTrailerSource: existingTrailer?.trailer_source,
+    currentExternalCompany: existingTrailer?.external_company,
+    trailerNumber: currentTrailer.trailer_number,
+  });
+  const { data: mainTrailerId, error: receptionError } = await supabase.rpc("confirm_vessel_trailer_arrival", {
+    p_vessel_operation_trailer_id: currentTrailer.id,
+    p_received_at: nowIso,
+    p_compound_position: confirmedPosition,
+    p_arrival_notes: (input.notes ?? "").trim() || null,
+    p_condition_on_arrival: null,
+    p_confirmed_by: operatorName,
+    p_explicit_load_status: input.loadStatus,
+    p_customer: customerValue,
+    p_destination: destination === "hold" ? "awaiting_position" : destination,
+    p_trailer_source: ownership.trailerSource,
+    p_external_company: ownership.externalCompany,
+    p_is_local: destination === "local",
+  });
+
+  if (receptionError || !mainTrailerId) {
+    logVesselSupabaseError("Failed to confirm vessel reception", receptionError);
+    throw new Error(receptionError?.message || "Unable to confirm vessel reception.");
+  }
+
+  const receivedTrailerId = typeof mainTrailerId === "string" ? mainTrailerId : String(mainTrailerId);
+  await syncTrailerCurrentOperationalState(supabase, receivedTrailerId, {
+    intent: destination === "compound" ? "place_on_compound" : "sync",
+  });
+
+  const successMessage = destination === "compound"
+    ? `Trailer received and assigned to Compound position ${confirmedPosition}.`
+    : `Reception confirmed for ${normalizedTrailerNumber}.`;
+
+  return {
+    message: successMessage,
+    assignedPosition: confirmedPosition,
+    trailerNumber: normalizedTrailerNumber,
+  };
+}
+
+export async function confirmVesselTrailersReceptionSequentially(input: {
+  trailers: VesselOperationTrailerRecord[];
+  operation: VesselOperationRecord;
+  destination: VesselReceptionDestination;
+  loadStatus: VesselReceptionLoadStatus;
+}): Promise<{
+  selectedCount: number;
+  succeeded: ConfirmVesselTrailerReceptionResult[];
+  failed: Array<{ trailerId: string; trailerNumber: string | null; message: string }>;
+}> {
+  const succeeded: ConfirmVesselTrailerReceptionResult[] = [];
+  const failed: Array<{ trailerId: string; trailerNumber: string | null; message: string }> = [];
+
+  for (const trailer of input.trailers) {
+    try {
+      const result = await confirmVesselTrailerReception({
+        vesselOperationTrailerId: trailer.id,
+        operation: input.operation,
+        destination: input.destination,
+        loadStatus: input.loadStatus,
+        customer: trailer.customer ?? "",
+        notes: "",
+      });
+      succeeded.push(result);
+    } catch (error) {
+      failed.push({
+        trailerId: trailer.id,
+        trailerNumber: trailer.trailer_number ?? null,
+        message: error instanceof Error ? error.message : "Unable to confirm vessel reception.",
+      });
+    }
+  }
+
+  return {
+    selectedCount: input.trailers.length,
+    succeeded,
+    failed,
+  };
+}
 
 export function useVesselReception({ operation, onSuccess }: UseVesselReceptionOptions) {
   const [selectedTrailer, setSelectedTrailer] = useState<VesselOperationTrailerRecord | null>(null);
@@ -257,100 +425,21 @@ export function useVesselReception({ operation, onSuccess }: UseVesselReceptionO
     setError(null);
 
     try {
-      const nowIso = new Date().toISOString();
-      const operatorName = await resolveOperatorName();
-      const currentTrailer = await getCurrentVesselTrailer(selectedTrailer.id);
-
-      if (!canConfirmVesselTrailerReception(currentTrailer, operation)) {
-        throw new Error(currentTrailer.arrival_record_id ? "Reception already confirmed for this trailer." : "Trailer is not available for reception.");
-      }
-
-      const existingTrailer = await getExistingActiveTrailer(normalizedTrailerNumber);
-      const previousPosition =
-        formState.destination === "compound" && existingTrailer && existingTrailer.is_local !== true
-          ? normalizeCompoundPosition(existingTrailer.compound_position)
-          : null;
-
-      let automaticPosition: string | null = null;
-      if (formState.destination === "compound") {
-        const firstAttempt = await getNextAvailableCompoundPosition(existingTrailer?.id);
-        automaticPosition = previousPosition ?? firstAttempt.nextAvailablePosition;
-
-        if (!automaticPosition) {
-          throw new Error("The Compound is full. No position is available.");
-        }
-
-        const availabilityCheck = await getNextAvailableCompoundPosition(existingTrailer?.id);
-        if (availabilityCheck.occupiedPositions.has(automaticPosition)) {
-          automaticPosition = getFirstAvailableCompoundPosition(availabilityCheck.occupiedPositions);
-        }
-
-        if (!automaticPosition) {
-          throw new Error("The Compound is full. No position is available.");
-        }
-
-        const retryCheck = await getNextAvailableCompoundPosition(existingTrailer?.id);
-        if (retryCheck.occupiedPositions.has(automaticPosition)) {
-          const retriedPosition = getFirstAvailableCompoundPosition(retryCheck.occupiedPositions);
-          if (!retriedPosition) {
-            throw new Error("The Compound is full. No position is available.");
-          }
-
-          automaticPosition = retriedPosition;
-        }
-      }
-
-      const destination = formState.destination;
-      const confirmedPosition = destination === "compound" ? automaticPosition : null;
-
-      if (destination === "compound" && !confirmedPosition) {
-        throw new Error("No Compound position is available. The trailer should be placed in Awaiting Position.");
-      }
-
-      const customerValue = formState.customer.trim() || currentTrailer.customer?.trim() || existingTrailer?.customer?.trim() || null;
-      const ownership = resolveVesselReceptionOwnership({
-        ownershipType: currentTrailer.ownership_type,
-        vesselTrailerSource: currentTrailer.trailer_source,
-        vesselExternalCompany: currentTrailer.external_company,
-        currentTrailerSource: existingTrailer?.trailer_source,
-        currentExternalCompany: existingTrailer?.external_company,
-        trailerNumber: currentTrailer.trailer_number,
+      const result = await confirmVesselTrailerReception({
+        vesselOperationTrailerId: selectedTrailer.id,
+        operation,
+        destination: formState.destination,
+        loadStatus: formState.loadStatus,
+        customer: formState.customer,
+        notes: formState.notes,
       });
-      const { data: mainTrailerId, error: receptionError } = await supabase.rpc("confirm_vessel_trailer_arrival", {
-        p_vessel_operation_trailer_id: currentTrailer.id,
-        p_received_at: nowIso,
-        p_compound_position: confirmedPosition,
-        p_arrival_notes: formState.notes.trim() || null,
-        p_condition_on_arrival: null,
-        p_confirmed_by: operatorName,
-        p_explicit_load_status: formState.loadStatus,
-        p_customer: customerValue,
-        p_destination: destination === "hold" ? "awaiting_position" : destination,
-        p_trailer_source: ownership.trailerSource,
-        p_external_company: ownership.externalCompany,
-        p_is_local: destination === "local",
-      });
-
-      if (receptionError || !mainTrailerId) {
-        logVesselSupabaseError("Failed to confirm vessel reception", receptionError);
-        throw new Error(receptionError?.message || "Unable to confirm vessel reception.");
-      }
-
-      const receivedTrailerId = typeof mainTrailerId === "string" ? mainTrailerId : String(mainTrailerId);
-      await syncTrailerCurrentOperationalState(supabase, receivedTrailerId, {
-        intent: destination === "compound" ? "place_on_compound" : "sync",
-      });
-
-      const successMessage = formState.destination === "compound"
-        ? `Trailer received and assigned to Compound position ${confirmedPosition}.`
-        : `Reception confirmed for ${normalizedTrailerNumber}.`;
 
       closeReception();
       if (onSuccess) {
-        await onSuccess(successMessage);
+        await onSuccess(result.message);
       }
 
-      return { message: successMessage };
+      return { message: result.message };
     } catch (submitError) {
       console.error("Unable to confirm reception:", submitError);
       setError(submitError instanceof Error ? submitError.message : "Unable to confirm reception.");

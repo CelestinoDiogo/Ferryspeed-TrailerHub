@@ -58,14 +58,16 @@ export type StoppedCompoundFilters = {
 const normalizeText = (value?: string | null) => (value ?? "").trim();
 const normalizeKey = (value?: string | null) => normalizeText(value).toUpperCase();
 
+export const STOPPED_COMPOUND_ACTIVITY_EVENT_TYPES = [
+  "compound_entered",
+  "compound_position_changed",
+  "arrived",
+  "vessel_arrived",
+] as const;
+
 const isCompoundMovementEventType = (eventType?: string | null) => {
   const normalized = normalizeText(eventType).toLowerCase();
-  return (
-    normalized === "compound_entered"
-    || normalized === "compound_position_changed"
-    || normalized === "arrived"
-    || normalized === "vessel_arrived"
-  );
+  return (STOPPED_COMPOUND_ACTIVITY_EVENT_TYPES as readonly string[]).includes(normalized);
 };
 
 const parseIsoMillis = (timestamp?: string | null) => {

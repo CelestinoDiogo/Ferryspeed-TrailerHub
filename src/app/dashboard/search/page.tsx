@@ -32,6 +32,9 @@ import {
   isDateWithinHistoryRange,
   type HistoryDateRangeValue,
 } from "@/lib/history-date-range";
+import { fetchAllPagedRows } from "@/lib/reports/historical-lists-query";
+import { toOperationalLocalDateKey } from "@/lib/reports/operational-summary";
+import { getLocalDateInputValue } from "@/lib/vessel-operations";
 
 type TrailerRecord = {
   id: string;
@@ -225,16 +228,6 @@ const formatDate = (value?: string | null) => {
 
 const normalizeText = (value?: string | null) => value?.trim().toLowerCase() ?? "";
 
-const getDateKey = (value?: string | null) => {
-  if (!value) return null;
-
-  try {
-    return new Date(value).toISOString().split("T")[0];
-  } catch {
-    return null;
-  }
-};
-
 const getPrintedDateTime = () =>
   new Date().toLocaleString("en-GB", {
     day: "2-digit",
@@ -271,7 +264,7 @@ function DashboardSearchPageContent() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const todayKey = useMemo(() => getDateKey(new Date().toISOString()), []);
+  const todayKey = useMemo(() => getLocalDateInputValue(), []);
 
   const activeFilter = useMemo<ActiveFilterKey | null>(() => {
     if (urlFilter === "compound") {
@@ -344,17 +337,19 @@ function DashboardSearchPageContent() {
       try {
         const activeStatuses = [...EXPORT_ACTIVE_STATUS_QUERY_VALUES];
         const [
-          { data: trailerData, error: trailerError },
+          trailerData,
           { data: companyData, error: companyError },
           { data: exportData, error: exportError },
           { data: deliveryData, error: deliveryError },
           { data: vesselTrailerData, error: vesselTrailerError },
         ] = await Promise.all([
-          supabase
-            .from("trailers")
-            .select("id, trailer_number, load_status, customer, consignee, container_number, compound_position, arrival_date, departure_date, trailer_source, external_company, external_reference, is_local, operational_status")
-            .limit(SEARCH_RESULTS_LIMIT)
-            .order("arrival_date", { ascending: false }),
+          fetchAllPagedRows<TrailerRecord>((from, to) =>
+            supabase
+              .from("trailers")
+              .select("id, trailer_number, load_status, customer, consignee, container_number, compound_position, arrival_date, departure_date, trailer_source, external_company, external_reference, is_local, operational_status")
+              .order("arrival_date", { ascending: false })
+              .range(from, to),
+          ),
           supabase
             .from("company_trailers")
             .select("id, trailer_number, prefix, numeric_part")
@@ -379,10 +374,6 @@ function DashboardSearchPageContent() {
             .order("created_at", { ascending: false }),
         ]);
 
-        if (trailerError) {
-          throw trailerError;
-        }
-
         if (companyError) {
           throw companyError;
         }
@@ -403,7 +394,7 @@ function DashboardSearchPageContent() {
           return;
         }
 
-        const trailerRows = (trailerData ?? []) as TrailerRecord[];
+        const trailerRows = trailerData;
         const companyRows = (companyData ?? []) as CompanyTrailerRecord[];
         const deliveryRows = (deliveryData ?? []) as DeliveryBookingRecord[];
         const vesselTrailerRows = (vesselTrailerData ?? []) as VesselOperationTrailerRecord[];
@@ -806,13 +797,13 @@ function DashboardSearchPageContent() {
         groupDescription = "Active trailers from the Ferryspeed fleet";
         accent = "from-cyan-500 to-blue-600";
       } else if (activeFilter === "arrivals_today") {
-        filteredTrailers = trailers.filter((item) => isDateWithinHistoryRange(getDateKey(item.arrival_date), historyDateRange));
+        filteredTrailers = trailers.filter((item) => isDateWithinHistoryRange(toOperationalLocalDateKey(item.arrival_date), historyDateRange));
         statusLabel = "Arrived";
         groupTitle = "Arrivals";
         groupDescription = `Trailers that arrived within ${getHistoryDateRangeLabel(historyDateRange).toLowerCase()}`;
         accent = "from-sky-500 to-cyan-600";
       } else if (activeFilter === "departures_today") {
-        filteredTrailers = trailers.filter((item) => isDateWithinHistoryRange(getDateKey(item.departure_date), historyDateRange));
+        filteredTrailers = trailers.filter((item) => isDateWithinHistoryRange(toOperationalLocalDateKey(item.departure_date), historyDateRange));
         statusLabel = "Departed";
         groupTitle = "Departures";
         groupDescription = `Trailers that departed within ${getHistoryDateRangeLabel(historyDateRange).toLowerCase()}`;
