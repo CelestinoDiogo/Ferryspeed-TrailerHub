@@ -72,6 +72,19 @@ export function ConfirmReceptionModal({
           <div className="mt-4 rounded-2xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm text-slate-300">Loading reception options...</div>
         ) : (
           <div className="mt-5 grid gap-4">
+            <label className="flex min-h-12 items-center gap-3 rounded-2xl border border-cyan-400/30 bg-slate-950/80 px-4 py-3 text-sm text-white">
+              <input
+                type="checkbox"
+                checked={formState.fullLoadForCustomer}
+                onChange={(event) => onFieldChange("fullLoadForCustomer", event.target.checked)}
+                disabled={isSubmitting}
+              />
+              Full Load for Customer
+            </label>
+            {formState.fullLoadForCustomer ? (
+              <p className="text-sm text-slate-300">Customer is required. The trailer is received Loaded and one scheduled delivery is created.</p>
+            ) : null}
+
             <label className="text-sm text-slate-200">
               Destination
               <select
@@ -81,8 +94,14 @@ export function ConfirmReceptionModal({
                 disabled={isSubmitting}
               >
                 <option value="compound">Compound</option>
-                <option value="local">Local Trailer</option>
-                <option value="hold">Hold / Awaiting Position</option>
+                {formState.fullLoadForCustomer ? (
+                  <option value="hold">Waiting Compound</option>
+                ) : (
+                  <>
+                    <option value="local">Local Trailer</option>
+                    <option value="hold">Hold / Awaiting Position</option>
+                  </>
+                )}
               </select>
             </label>
 
@@ -98,31 +117,41 @@ export function ConfirmReceptionModal({
 
             {formState.destination === "hold" ? (
               <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
-                Trailer will be received without a Compound position and set to Awaiting Position.
+                {formState.fullLoadForCustomer
+                  ? "Waiting Compound. The trailer stays Awaiting Position with no bay until delivery goes out."
+                  : "Trailer will be received without a Compound position and set to Awaiting Position."}
               </div>
             ) : null}
 
-            <label className="text-sm text-slate-200">
-              Load Status
-              <select
-                value={formState.loadStatus}
-                onChange={(event) => onFieldChange("loadStatus", event.target.value as ReceptionFormState["loadStatus"])}
-                className="mt-1 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none"
-                disabled={isSubmitting}
-              >
-                <option value="" disabled>Choose Loaded or Empty</option>
-                <option value="Empty">Empty</option>
-                <option value="Loaded">Loaded</option>
-              </select>
-            </label>
+            {formState.fullLoadForCustomer ? (
+              <div className="rounded-2xl border border-white/10 bg-slate-950/60 px-4 py-3 text-sm text-slate-200">
+                <p className="font-semibold text-white">Load Status</p>
+                <p className="mt-1">Loaded</p>
+              </div>
+            ) : (
+              <label className="text-sm text-slate-200">
+                Load Status
+                <select
+                  value={formState.loadStatus}
+                  onChange={(event) => onFieldChange("loadStatus", event.target.value as ReceptionFormState["loadStatus"])}
+                  className="mt-1 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none"
+                  disabled={isSubmitting}
+                >
+                  <option value="" disabled>Choose Loaded or Empty</option>
+                  <option value="Empty">Empty</option>
+                  <option value="Loaded">Loaded</option>
+                </select>
+              </label>
+            )}
 
             <label className="text-sm text-slate-200">
-              Customer
+              Customer{formState.fullLoadForCustomer ? " (required)" : ""}
               <input
                 value={formState.customer}
                 onChange={(event) => onFieldChange("customer", event.target.value)}
                 className="mt-1 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none"
-                placeholder="Optional customer"
+                placeholder={formState.fullLoadForCustomer ? "Customer required" : "Optional customer"}
+                aria-required={formState.fullLoadForCustomer}
                 disabled={isSubmitting}
               />
             </label>
@@ -155,9 +184,9 @@ export function ConfirmReceptionModal({
             type="button"
             onClick={() => void onConfirm()}
             className="rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
-            disabled={isLoadingOptions || isSubmitting || (formState.destination === "compound" && !nextAvailablePosition)}
+            disabled={isLoadingOptions || isSubmitting || (formState.destination === "compound" && !nextAvailablePosition) || (formState.fullLoadForCustomer && !formState.customer.trim())}
           >
-            {isSubmitting ? "Confirming..." : "Confirm Reception"}
+            {isSubmitting ? "Confirming..." : formState.fullLoadForCustomer ? "Confirm Full Load" : "Confirm Reception"}
           </button>
         </div>
       </div>

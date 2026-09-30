@@ -62,6 +62,7 @@ export type ReceptionFormState = {
   loadStatus: VesselReceptionLoadStatus;
   customer: string;
   notes: string;
+  fullLoadForCustomer: boolean;
 };
 
 type UseVesselReceptionOptions = {
@@ -78,7 +79,45 @@ const initialFormState: ReceptionFormState = {
   loadStatus: "",
   customer: "",
   notes: "",
+  fullLoadForCustomer: false,
 };
+
+export function reduceReceptionFormState<K extends keyof ReceptionFormState>(
+  current: ReceptionFormState,
+  field: K,
+  value: ReceptionFormState[K],
+): ReceptionFormState {
+  const next: ReceptionFormState = { ...current, [field]: value };
+  if (!next.fullLoadForCustomer) {
+    return next;
+  }
+
+  if (next.destination === "local") {
+    next.destination = "compound";
+  }
+  next.loadStatus = "Loaded";
+  return next;
+}
+
+export function getFullLoadReceptionBlock(form: Pick<ReceptionFormState, "fullLoadForCustomer" | "customer" | "destination" | "loadStatus">) {
+  if (!form.fullLoadForCustomer) {
+    return null;
+  }
+
+  if (!form.customer.trim()) {
+    return "Customer is required for Full Load for Customer.";
+  }
+
+  if (form.destination === "local") {
+    return "Full Load for Customer cannot be received as a Local Trailer.";
+  }
+
+  if (form.loadStatus !== "Loaded") {
+    return "Full Load for Customer must be received Loaded.";
+  }
+
+  return null;
+}
 
 const resolveOperatorName = async () => {
   const { data } = await supabase.auth.getUser();
@@ -191,9 +230,33 @@ export type ConfirmVesselTrailerReceptionResult = {
   trailerNumber: string | null;
 };
 
-export async function confirmVesselTrailerReception(
-  input: ConfirmVesselTrailerReceptionInput,
-): Promise<ConfirmVesselTrailerReceptionResult> {
+type PreparedVesselReception = {
+  vesselTrailerId: string;
+  normalizedTrailerNumber: string;
+  nowIso: string;
+  operatorName: string;
+  confirmedPosition: string | null;
+  destination: VesselReceptionDestination;
+  customerValue: string | null;
+  arrivalNotes: string | null;
+  ownership: ReturnType<typeof resolveVesselReceptionOwnership>;
+};
+
+const firstRpcRow = <T,>(data: T[] | T | null | undefined): T | null => {
+  if (Array.isArray(data)) {
+    return data[0] ?? null;
+  }
+
+  return data ?? null;
+};
+
+async function syncAfterVesselReception(trailerId: string, destination: VesselReceptionDestination) {
+  await syncTrailerCurrentOperationalState(supabase, trailerId, {
+    intent: destination === "compound" ? "place_on_compound" : "sync",
+  });
+}
+
+async function prepareVesselReceptionWrite(input: ConfirmVesselTrailerReceptionInput): Promise<PreparedVesselReception> {
   if (!input.loadStatus) {
     throw new Error("Choose Loaded or Empty before completing reception.");
   }
@@ -261,18 +324,37 @@ export async function confirmVesselTrailerReception(
     currentExternalCompany: existingTrailer?.external_company,
     trailerNumber: currentTrailer.trailer_number,
   });
+
+  return {
+    vesselTrailerId: currentTrailer.id,
+    normalizedTrailerNumber,
+    nowIso,
+    operatorName,
+    confirmedPosition,
+    destination,
+    customerValue,
+    arrivalNotes: (input.notes ?? "").trim() || null,
+    ownership,
+  };
+}
+
+export async function confirmVesselTrailerReception(
+  input: ConfirmVesselTrailerReceptionInput,
+): Promise<ConfirmVesselTrailerReceptionResult> {
+  const prepared = await prepareVesselReceptionWrite(input);
+  const destination = prepared.destination;
   const { data: mainTrailerId, error: receptionError } = await supabase.rpc("confirm_vessel_trailer_arrival", {
-    p_vessel_operation_trailer_id: currentTrailer.id,
-    p_received_at: nowIso,
-    p_compound_position: confirmedPosition,
-    p_arrival_notes: (input.notes ?? "").trim() || null,
+    p_vessel_operation_trailer_id: prepared.vesselTrailerId,
+    p_received_at: prepared.nowIso,
+    p_compound_position: prepared.confirmedPosition,
+    p_arrival_notes: prepared.arrivalNotes,
     p_condition_on_arrival: null,
-    p_confirmed_by: operatorName,
+    p_confirmed_by: prepared.operatorName,
     p_explicit_load_status: input.loadStatus,
-    p_customer: customerValue,
+    p_customer: prepared.customerValue,
     p_destination: destination === "hold" ? "awaiting_position" : destination,
-    p_trailer_source: ownership.trailerSource,
-    p_external_company: ownership.externalCompany,
+    p_trailer_source: prepared.ownership.trailerSource,
+    p_external_company: prepared.ownership.externalCompany,
     p_is_local: destination === "local",
   });
 
@@ -282,18 +364,99 @@ export async function confirmVesselTrailerReception(
   }
 
   const receivedTrailerId = typeof mainTrailerId === "string" ? mainTrailerId : String(mainTrailerId);
-  await syncTrailerCurrentOperationalState(supabase, receivedTrailerId, {
-    intent: destination === "compound" ? "place_on_compound" : "sync",
-  });
+  await syncAfterVesselReception(receivedTrailerId, destination);
 
   const successMessage = destination === "compound"
-    ? `Trailer received and assigned to Compound position ${confirmedPosition}.`
-    : `Reception confirmed for ${normalizedTrailerNumber}.`;
+    ? `Trailer received and assigned to Compound position ${prepared.confirmedPosition}.`
+    : `Reception confirmed for ${prepared.normalizedTrailerNumber}.`;
 
   return {
     message: successMessage,
-    assignedPosition: confirmedPosition,
-    trailerNumber: normalizedTrailerNumber,
+    assignedPosition: prepared.confirmedPosition,
+    trailerNumber: prepared.normalizedTrailerNumber,
+  };
+}
+
+export async function confirmVesselTrailerFullLoadForCustomer(
+  input: ConfirmVesselTrailerReceptionInput,
+): Promise<ConfirmVesselTrailerReceptionResult> {
+  const currentTrailer = await getCurrentVesselTrailer(input.vesselOperationTrailerId);
+  if (currentTrailer.arrival_record_id) {
+    const operatorName = await resolveOperatorName();
+    const destination = input.destination === "local" ? "compound" : input.destination;
+    const { data, error: receptionError } = await supabase.rpc("confirm_vessel_trailer_full_load_for_customer", {
+      p_vessel_operation_trailer_id: currentTrailer.id,
+      p_received_at: new Date().toISOString(),
+      p_compound_position: null,
+      p_arrival_notes: (input.notes ?? "").trim() || null,
+      p_condition_on_arrival: null,
+      p_confirmed_by: operatorName,
+      p_customer: (input.customer ?? "").trim() || null,
+      p_destination: destination === "hold" ? "awaiting_position" : destination,
+      p_trailer_source: null,
+      p_external_company: null,
+    });
+    const existingRow = firstRpcRow(data);
+    if (receptionError || !existingRow?.trailer_id || !existingRow.delivery_booking_id) {
+      logVesselSupabaseError("Failed to confirm full load reception", receptionError);
+      throw new Error(receptionError?.message || "Unable to confirm full load reception.");
+    }
+
+    await syncAfterVesselReception(existingRow.trailer_id, destination);
+    const customerLabel = (input.customer ?? "").trim() || currentTrailer.customer?.trim() || "customer";
+    return {
+      message: `Full Load for ${customerLabel} is already received and scheduled for delivery.`,
+      assignedPosition: destination === "compound" ? normalizeCompoundPosition(currentTrailer.assigned_position) : null,
+      trailerNumber: normalizeTrailerNumber(currentTrailer.trailer_number),
+    };
+  }
+
+  const fullLoadBlock = getFullLoadReceptionBlock({
+    fullLoadForCustomer: true,
+    customer: input.customer ?? "",
+    destination: input.destination,
+    loadStatus: "Loaded",
+  });
+  if (fullLoadBlock) {
+    throw new Error(fullLoadBlock);
+  }
+
+  const prepared = await prepareVesselReceptionWrite({
+    ...input,
+    loadStatus: "Loaded",
+    customer: (input.customer ?? "").trim(),
+  });
+  const rpcDestination = prepared.destination === "hold" ? "awaiting_position" : prepared.destination;
+  const { data, error: receptionError } = await supabase.rpc("confirm_vessel_trailer_full_load_for_customer", {
+    p_vessel_operation_trailer_id: prepared.vesselTrailerId,
+    p_received_at: prepared.nowIso,
+    p_compound_position: prepared.confirmedPosition,
+    p_arrival_notes: prepared.arrivalNotes,
+    p_condition_on_arrival: null,
+    p_confirmed_by: prepared.operatorName,
+    p_customer: prepared.customerValue,
+    p_destination: rpcDestination,
+    p_trailer_source: prepared.ownership.trailerSource,
+    p_external_company: prepared.ownership.externalCompany,
+  });
+  const fullLoadRow = firstRpcRow(data);
+
+  if (receptionError || !fullLoadRow?.trailer_id || !fullLoadRow.delivery_booking_id) {
+    logVesselSupabaseError("Failed to confirm full load reception", receptionError);
+    throw new Error(receptionError?.message || "Unable to confirm full load reception.");
+  }
+
+  await syncAfterVesselReception(fullLoadRow.trailer_id, prepared.destination);
+
+  const customerLabel = prepared.customerValue ?? "customer";
+  const successMessage = prepared.destination === "compound"
+    ? `Full Load for ${customerLabel} received at Compound position ${prepared.confirmedPosition}. Delivery scheduled.`
+    : `Full Load for ${customerLabel} received into Waiting Compound. Delivery scheduled.`;
+
+  return {
+    message: successMessage,
+    assignedPosition: prepared.confirmedPosition,
+    trailerNumber: prepared.normalizedTrailerNumber,
   };
 }
 
@@ -357,7 +520,7 @@ export function useVesselReception({ operation, onSuccess }: UseVesselReceptionO
   }, []);
 
   const updateField = useCallback(<K extends keyof ReceptionFormState>(field: K, value: ReceptionFormState[K]) => {
-    setFormState((current) => ({ ...current, [field]: value }));
+    setFormState((current) => reduceReceptionFormState(current, field, value));
   }, []);
 
   const openReception = useCallback(async (trailer: VesselOperationTrailerRecord) => {
@@ -391,6 +554,7 @@ export function useVesselReception({ operation, onSuccess }: UseVesselReceptionO
         loadStatus: resolveVesselReceptionLoadStatus(activeTrailer?.load_status, trailer.load_status),
         customer: activeTrailer?.customer?.trim() || trailer.customer?.trim() || "",
         notes: "",
+        fullLoadForCustomer: false,
       });
     } catch (loadError) {
       console.error("Unable to load reception options:", loadError);
@@ -405,8 +569,14 @@ export function useVesselReception({ operation, onSuccess }: UseVesselReceptionO
       return null;
     }
 
-    if (!formState.loadStatus) {
+    if (!formState.fullLoadForCustomer && !formState.loadStatus) {
       setError("Choose Loaded or Empty before completing reception.");
+      return null;
+    }
+
+    const fullLoadBlock = getFullLoadReceptionBlock(formState);
+    if (fullLoadBlock) {
+      setError(fullLoadBlock);
       return null;
     }
 
@@ -425,14 +595,17 @@ export function useVesselReception({ operation, onSuccess }: UseVesselReceptionO
     setError(null);
 
     try {
-      const result = await confirmVesselTrailerReception({
+      const receptionInput = {
         vesselOperationTrailerId: selectedTrailer.id,
         operation,
         destination: formState.destination,
-        loadStatus: formState.loadStatus,
+        loadStatus: formState.fullLoadForCustomer ? "Loaded" as const : formState.loadStatus,
         customer: formState.customer,
         notes: formState.notes,
-      });
+      };
+      const result = formState.fullLoadForCustomer
+        ? await confirmVesselTrailerFullLoadForCustomer(receptionInput)
+        : await confirmVesselTrailerReception(receptionInput);
 
       closeReception();
       if (onSuccess) {

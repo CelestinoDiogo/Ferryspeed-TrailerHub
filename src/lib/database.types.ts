@@ -817,6 +817,26 @@ export type Database = {
         };
         Returns: string;
       };
+      confirm_vessel_trailer_full_load_for_customer: {
+        Args: {
+          p_vessel_operation_trailer_id: string;
+          p_received_at?: string | null;
+          p_compound_position?: string | null;
+          p_arrival_notes?: string | null;
+          p_condition_on_arrival?: string | null;
+          p_confirmed_by?: string | null;
+          p_customer?: string | null;
+          p_destination?: string | null;
+          p_trailer_source?: string | null;
+          p_external_company?: string | null;
+          p_delivery_date?: string | null;
+          p_booking_reference?: string | null;
+        };
+        Returns: {
+          trailer_id: string;
+          delivery_booking_id: string;
+        }[];
+      };
       advance_export_allocation_load_lifecycle: {
         Args: {
           p_allocation_id: string;

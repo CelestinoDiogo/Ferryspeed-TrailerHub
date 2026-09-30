@@ -1,0 +1,70 @@
+-- Local-only checks for confirm_vessel_trailer_full_load_for_customer.
+-- NOT run by Vitest. Do not run against production.
+--
+-- Prerequisites on the target database:
+--   051, 065, 070, 072, and 075 already applied.
+--   076 applied.
+--   One confirmed vessel operation trailer that is arrived and not yet received.
+--   No active delivery and no active export for that trailer number.
+--   A free compound bay, or use the Waiting Compound call.
+--
+-- Replace placeholders, run each case in its own transaction, and roll back.
+--
+-- :vessel_operation_trailer_id
+-- :compound_position          (free Pxx, for example P49)
+-- :customer
+-- :received_at                (timestamptz)
+-- :delivery_date              (date)
+--
+-- CASE 1 — Compound Full Load
+-- begin;
+-- select * from public.confirm_vessel_trailer_full_load_for_customer(
+--   :'vessel_operation_trailer_id'::uuid,
+--   :'received_at'::timestamptz,
+--   :'compound_position',
+--   null, null, 'full-load-harness',
+--   :'customer',
+--   'compound',
+--   null, null,
+--   :'delivery_date'::date,
+--   null
+-- );
+-- Expect one trailers row: load_status Loaded, customer set, operational_status In Compound, compound_position = Pxx.
+-- Expect exactly one delivery_bookings row: status scheduled, same customer, same trailer_id.
+-- Expect one trailer_events row with event_type delivery_booking_created.
+-- rollback;
+--
+-- CASE 2 — Waiting Compound Full Load
+-- Same call with p_destination = 'awaiting_position' and p_compound_position null.
+-- Expect load_status Loaded, operational_status Awaiting Position, compound_position null, status scheduled.
+-- rollback;
+--
+-- CASE 3 — Delivery failure rolls reception back
+-- Point the call at a trailer number that already has an active delivery, or force
+-- create_delivery_booking to raise. After the exception:
+--   vessel_operation_trailers.arrival_record_id is still null
+--   no new trailers row was kept
+--   no new delivery_bookings row was kept
+--
+-- CASE 4 — Retry
+-- Commit case 1 on a disposable trailer, call the function again with the same vessel trailer id.
+-- Expect the same trailer_id and delivery_booking_id.
+-- select count(*) from delivery_bookings where trailer_id = :trailer_id and status not in ('collected','cancelled');
+-- Expect 1.
+--
+-- CASE 5 — Active Export
+-- Create an active export for the trailer first, then call Full Load.
+-- Expect 'This trailer already has an active export allocation.'
+-- Expect arrival_record_id still null.
+--
+-- CASE 6 — Export after success
+-- After case 1 is committed, call assert/create export for that trailer.
+-- Expect refusal because load_status is Loaded and a scheduled delivery exists.
+--
+-- CASE 7 — scheduled keeps the bay
+-- After case 1, compound_position is still the assigned Pxx.
+--
+-- CASE 8 — existing lifecycle leaves Compound
+-- select * from public.advance_delivery_booking_lifecycle(:booking_id, 'scheduled', 'on_delivery', 'full-load-harness', null);
+-- Expect compound_position null and operational_status On Delivery.
+-- This case uses the existing lifecycle function. Full Load must not perform that clear itself.
