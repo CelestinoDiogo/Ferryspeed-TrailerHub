@@ -52,6 +52,7 @@ export type VesselOperationTrailerRecord = {
   trailer_number?: string | null;
   customer?: string | null;
   booking_reference?: string | null;
+  full_load_for_customer?: boolean | null;
   load_status?: string | null;
   load_description?: string | null;
   temperature_required?: string | null;

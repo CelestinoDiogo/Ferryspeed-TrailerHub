@@ -47,6 +47,7 @@ export type TrailerFormState = {
   manifestChangeReason: string;
   customer: string;
   bookingReference: string;
+  fullLoadForCustomer: boolean;
   loadStatus: string;
   expectedFrontTemperature: string;
   expectedRearTemperature: string;
@@ -80,6 +81,7 @@ type InsertTrailerRow = {
   added_after_confirmation_by?: string | null;
   customer?: string | null;
   booking_reference?: string | null;
+  full_load_for_customer?: boolean;
   load_status?: string | null;
   expected_front_temperature?: number | null;
   expected_rear_temperature?: number | null;
@@ -157,6 +159,7 @@ const initialTrailerForm: TrailerFormState = {
   manifestChangeReason: "",
   customer: "",
   bookingReference: "",
+  fullLoadForCustomer: false,
   loadStatus: "",
   expectedFrontTemperature: "",
   expectedRearTemperature: "",
@@ -164,6 +167,62 @@ const initialTrailerForm: TrailerFormState = {
   priorityLevel: "normal",
   notes: "",
 };
+
+export type AddTrailerWrite = {
+  full_load_for_customer: boolean;
+  customer: string | null;
+  booking_reference: string | null;
+  load_status: string | null;
+};
+
+export function resolveAddTrailerWrite(
+  form: Pick<TrailerFormState, "fullLoadForCustomer" | "customer" | "bookingReference" | "loadStatus">,
+): { ok: false; error: string } | { ok: true; write: AddTrailerWrite } {
+  const bookingReference = form.bookingReference.trim() || null;
+
+  if (!form.fullLoadForCustomer) {
+    return {
+      ok: true,
+      write: {
+        full_load_for_customer: false,
+        customer: form.customer.trim() || null,
+        booking_reference: bookingReference,
+        load_status: form.loadStatus.trim() || null,
+      },
+    };
+  }
+
+  const customer = form.customer.trim();
+  if (!customer) {
+    return { ok: false, error: "Customer is required for Full Load for Customer." };
+  }
+
+  return {
+    ok: true,
+    write: {
+      full_load_for_customer: true,
+      customer,
+      booking_reference: bookingReference,
+      load_status: "Loaded",
+    },
+  };
+}
+
+export function vesselTrailerFullLoadColumn(row: { full_load_for_customer?: boolean }): boolean {
+  return row.full_load_for_customer === true;
+}
+
+export function applyAddTrailerFieldChange<K extends keyof TrailerFormState>(
+  current: TrailerFormState,
+  field: K,
+  value: TrailerFormState[K],
+): TrailerFormState {
+  const next = { ...current, [field]: value };
+  if (next.fullLoadForCustomer) {
+    next.loadStatus = "Loaded";
+  }
+  return next;
+}
 
 const initialInspectionState: TrailerInspectionState = {
   overallCondition: "good",
@@ -343,7 +402,7 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
           .single(),
         supabase
           .from("vessel_operation_trailers")
-          .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, load_status, load_description, temperature_required, expected_front_temperature, expected_rear_temperature, expected_temperature_unit, priority_level, priority_reason, planned_destination, planning_notes, ownership_type, trailer_source, external_company, added_after_confirmation, added_after_confirmation_at, added_after_confirmation_by, manifest_change_reason, status, arrived_at, discharged_at, arrival_status, arrival_confirmed_at, arrival_record_id, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
+          .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, full_load_for_customer, load_status, load_description, temperature_required, expected_front_temperature, expected_rear_temperature, expected_temperature_unit, priority_level, priority_reason, planned_destination, planning_notes, ownership_type, trailer_source, external_company, added_after_confirmation, added_after_confirmation_at, added_after_confirmation_by, manifest_change_reason, status, arrived_at, discharged_at, arrival_status, arrival_confirmed_at, arrival_record_id, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
           .eq("vessel_operation_id", operationId)
           .order("created_at", { ascending: true }),
       ]);
@@ -490,7 +549,7 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
   );
 
   const handleFieldChange = useCallback(<K extends keyof TrailerFormState>(field: K, value: TrailerFormState[K]) => {
-    setFormState((current) => ({ ...current, [field]: value }));
+    setFormState((current) => applyAddTrailerFieldChange(current, field, value));
   }, []);
 
   const getInspectionState = useCallback(
@@ -531,6 +590,7 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
         added_after_confirmation_by: row.added_after_confirmation_by ?? (isPostConfirmation ? operatorName : null),
         customer: row.customer ?? null,
         booking_reference: row.booking_reference ?? null,
+        full_load_for_customer: vesselTrailerFullLoadColumn(row),
         load_status: row.load_status ?? null,
         expected_front_temperature: row.expected_front_temperature ?? null,
         expected_rear_temperature: row.expected_rear_temperature ?? null,
@@ -610,7 +670,13 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
       return;
     }
 
-    if (ownershipType === "outsourcing" && !formState.customer.trim() && !formState.externalCompany.trim()) {
+    const resolvedWrite = resolveAddTrailerWrite(formState);
+    if (!resolvedWrite.ok) {
+      setError(resolvedWrite.error);
+      return;
+    }
+
+    if (ownershipType === "outsourcing" && !resolvedWrite.write.customer && !formState.externalCompany.trim()) {
       setError("Outsourcing trailers require customer or external company.");
       return;
     }
@@ -631,9 +697,10 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
           planned_destination: formState.plannedDestination.trim() || "Compound",
           priority_reason: formState.priorityReason.trim() || null,
           manifest_change_reason: formState.manifestChangeReason.trim() || null,
-          customer: formState.customer.trim() || null,
-          booking_reference: formState.bookingReference.trim() || null,
-          load_status: formState.loadStatus.trim() || null,
+          customer: resolvedWrite.write.customer,
+          booking_reference: resolvedWrite.write.booking_reference,
+          full_load_for_customer: resolvedWrite.write.full_load_for_customer,
+          load_status: resolvedWrite.write.load_status,
           expected_front_temperature: parsedFrontExpected.value,
           expected_rear_temperature: parsedRearExpected.value,
           expected_temperature_unit: expectedTemperatureUnit,

@@ -71,6 +71,22 @@ describe("bulk vessel reception contracts", () => {
     expect(arrivalsPage).toContain("return;");
   });
 
+  it("does not let full_load_for_customer change Bulk Confirm Reception", () => {
+    const bulkStart = receptionHook.indexOf("export async function confirmVesselTrailersReceptionSequentially");
+    const bulkEnd = receptionHook.indexOf("export function useVesselReception");
+    const bulk = receptionHook.slice(bulkStart, bulkEnd);
+    expect(bulkStart).toBeGreaterThan(0);
+    expect(bulk).toContain("await confirmVesselTrailerReception");
+    expect(bulk).not.toContain("full_load_for_customer");
+    expect(bulk).not.toContain("fullLoadForCustomer");
+    expect(bulk).not.toContain("confirmVesselTrailerFullLoadForCustomer");
+    expect(bulk).not.toContain("confirm_vessel_trailer_full_load_for_customer");
+    expect(bulkModal).not.toContain("full_load_for_customer");
+    expect(bulkModal).not.toContain("Full Load for Customer");
+    expect(arrivalsPage).toContain("confirmVesselTrailersReceptionSequentially");
+    expect(arrivalsPage).not.toContain("confirmVesselTrailerFullLoadForCustomer");
+  });
+
   it("does not add trailer_activity_log writes and keeps Vessel Mobile discharge-only", () => {
     expect(receptionHook).not.toContain("trailer_activity_log");
     expect(mobileService).not.toContain("confirm_vessel_trailer_arrival");

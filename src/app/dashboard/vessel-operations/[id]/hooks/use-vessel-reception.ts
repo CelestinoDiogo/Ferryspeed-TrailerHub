@@ -119,6 +119,28 @@ export function getFullLoadReceptionBlock(form: Pick<ReceptionFormState, "fullLo
   return null;
 }
 
+export function buildInitialReceptionFormState(input: {
+  trailer: Pick<VesselOperationTrailerRecord, "customer" | "load_status" | "full_load_for_customer">;
+  activeTrailer?: {
+    customer?: string | null;
+    load_status?: string | null;
+    is_local?: boolean | null;
+  } | null;
+}): ReceptionFormState {
+  const fullLoad = input.trailer.full_load_for_customer === true;
+  const activeCustomer = input.activeTrailer?.customer?.trim() || "";
+  const vesselCustomer = input.trailer.customer?.trim() || "";
+  const base: ReceptionFormState = {
+    destination: input.activeTrailer?.is_local === true ? "local" : "compound",
+    loadStatus: resolveVesselReceptionLoadStatus(input.activeTrailer?.load_status, input.trailer.load_status),
+    customer: fullLoad ? (vesselCustomer || activeCustomer) : (activeCustomer || vesselCustomer),
+    notes: "",
+    fullLoadForCustomer: false,
+  };
+
+  return reduceReceptionFormState(base, "fullLoadForCustomer", fullLoad);
+}
+
 const resolveOperatorName = async () => {
   const { data } = await supabase.auth.getUser();
   const user = data.user;
@@ -549,13 +571,7 @@ export function useVesselReception({ operation, onSuccess }: UseVesselReceptionO
 
       setExistingActiveTrailer(activeTrailer);
       setNextAvailablePosition(currentAssignedPosition ?? nextOpenPosition);
-      setFormState({
-        destination: activeTrailer?.is_local === true ? "local" : "compound",
-        loadStatus: resolveVesselReceptionLoadStatus(activeTrailer?.load_status, trailer.load_status),
-        customer: activeTrailer?.customer?.trim() || trailer.customer?.trim() || "",
-        notes: "",
-        fullLoadForCustomer: false,
-      });
+      setFormState(buildInitialReceptionFormState({ trailer, activeTrailer }));
     } catch (loadError) {
       console.error("Unable to load reception options:", loadError);
       setError(loadError instanceof Error ? loadError.message : "Unable to load reception options.");

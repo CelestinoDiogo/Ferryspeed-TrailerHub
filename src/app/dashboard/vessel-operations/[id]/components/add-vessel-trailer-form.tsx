@@ -33,10 +33,22 @@ export function AddVesselTrailerForm({
           <option value="outsourced">Source: Outsourcing</option>
         </select>
         <input value={formState.externalCompany} onChange={(event) => onFieldChange("externalCompany", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder="External Company / Supplier" disabled={!editable} />
-        <input value={formState.customer} onChange={(event) => onFieldChange("customer", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder="Customer" disabled={!editable} />
+        <label className="flex min-h-12 items-center gap-3 rounded-2xl border border-cyan-400/30 bg-slate-950/80 px-4 py-3 text-sm text-white md:col-span-2">
+          <input
+            type="checkbox"
+            checked={formState.fullLoadForCustomer}
+            onChange={(event) => onFieldChange("fullLoadForCustomer", event.target.checked)}
+            disabled={!editable}
+          />
+          Full Load for Customer
+        </label>
+        {formState.fullLoadForCustomer ? (
+          <p className="text-sm text-slate-300 md:col-span-2">Customer is required. Load Status is Loaded. Booking Reference stays optional.</p>
+        ) : null}
+        <input value={formState.customer} onChange={(event) => onFieldChange("customer", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder={formState.fullLoadForCustomer ? "Customer *" : "Customer"} aria-required={formState.fullLoadForCustomer} disabled={!editable} />
         <input value={formState.bookingReference} onChange={(event) => onFieldChange("bookingReference", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder="Booking Reference" disabled={!editable} />
         <input value={formState.plannedDestination} onChange={(event) => onFieldChange("plannedDestination", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder="Planned Destination *" disabled={!editable} />
-        <input value={formState.loadStatus} onChange={(event) => onFieldChange("loadStatus", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder="Load Status" disabled={!editable} />
+        <input value={formState.fullLoadForCustomer ? "Loaded" : formState.loadStatus} onChange={(event) => onFieldChange("loadStatus", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder="Load Status" disabled={!editable || formState.fullLoadForCustomer} />
         <input value={formState.priorityReason} onChange={(event) => onFieldChange("priorityReason", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder="Priority Reason" disabled={!editable} />
         <input value={formState.expectedFrontTemperature} onChange={(event) => onFieldChange("expectedFrontTemperature", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder="Expected Front Temperature" disabled={!editable} />
         <input value={formState.expectedRearTemperature} onChange={(event) => onFieldChange("expectedRearTemperature", event.target.value)} className="rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" placeholder="Expected Rear Temperature" disabled={!editable} />
