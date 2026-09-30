@@ -88,6 +88,23 @@ describe("076 Full Load SQL", () => {
     );
   });
 
+  it("4. retry reads the one active booking id without aggregating uuid", () => {
+    expect(functionBody).not.toMatch(/\bmin\s*\(/i);
+    expect(functionBody).not.toMatch(/\bmax\s*\(/i);
+    expect(functionBody).not.toContain("min(booking.id)");
+    const countAt = functionBody.indexOf("select count(*)::integer");
+    const oneAt = functionBody.indexOf("if v_active_count = 1 then");
+    const idAt = functionBody.indexOf("select booking.id");
+    expect(countAt).toBeGreaterThan(0);
+    expect(oneAt).toBeGreaterThan(countAt);
+    expect(idAt).toBeGreaterThan(oneAt);
+    expect(functionBody).toContain("into v_active_count");
+    expect(functionBody).toContain("into strict v_booking_id");
+    const bootstrap004 = read("supabase/dev-bootstrap/004_full_load_076.sql");
+    const marker = "-- Individual Full Load for Customer.";
+    expect(bootstrap004.slice(bootstrap004.indexOf(marker))).toBe(migration076.slice(migration076.indexOf(marker)));
+  });
+
   it("4. retry returns the existing booking and does not insert another delivery", () => {
     const retryAt = functionBody.indexOf("if v_row.arrival_record_id is not null then");
     const createAt = functionBody.indexOf("public.create_delivery_booking(");

@@ -83,13 +83,19 @@ begin
 
     perform public.lock_trailer_for_job_reservation(v_row.arrival_record_id);
 
-    select count(*)::integer, min(booking.id)
-    into v_active_count, v_booking_id
+    select count(*)::integer
+    into v_active_count
     from public.delivery_bookings booking
     where booking.trailer_id = v_row.arrival_record_id
       and public.is_reserving_delivery_booking_status(booking.status);
 
     if v_active_count = 1 then
+      select booking.id
+      into strict v_booking_id
+      from public.delivery_bookings booking
+      where booking.trailer_id = v_row.arrival_record_id
+        and public.is_reserving_delivery_booking_status(booking.status);
+
       return query
       select v_row.arrival_record_id, v_booking_id;
       return;
