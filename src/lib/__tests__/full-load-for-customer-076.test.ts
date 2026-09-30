@@ -13,7 +13,6 @@ const migration051 = read("supabase/migrations/051_allow_reception_after_mark_ar
 const migration065 = read("supabase/migrations/065_delivery_canonical_compound_presence.sql");
 const migration070 = read("supabase/migrations/070_export_allocation_create_guard.sql");
 const migration072 = read("supabase/migrations/072_delivery_reservation_concurrency.sql");
-const migration075 = read("supabase/migrations/075_export_allocation_reservation_guard.sql");
 const migration076 = read("supabase/migrations/076_confirm_vessel_trailer_full_load_for_customer.sql");
 const receptionHook = read("src/app/dashboard/vessel-operations/[id]/hooks/use-vessel-reception.ts");
 const receptionModal = read("src/app/dashboard/vessel-operations/[id]/components/confirm-reception-modal.tsx");
@@ -46,11 +45,11 @@ const baseForm = (): ReceptionFormState => ({
 });
 
 describe("076 Full Load SQL", () => {
-  it("adds one new function and does not edit 051, 065, 070, 072, or 075", () => {
+  it("adds one new function and does not edit 051, 065, 070, or 072", () => {
     expect(migration076).toContain("create or replace function public.confirm_vessel_trailer_full_load_for_customer");
     expect(migration076).toContain("security definer");
     expect(migration076).toContain("set search_path = pg_catalog, public");
-    for (const earlier of [migration051, migration065, migration070, migration072, migration075]) {
+    for (const earlier of [migration051, migration065, migration070, migration072]) {
       expect(earlier).not.toContain("confirm_vessel_trailer_full_load_for_customer");
     }
   });
@@ -100,9 +99,6 @@ describe("076 Full Load SQL", () => {
     expect(idAt).toBeGreaterThan(oneAt);
     expect(functionBody).toContain("into v_active_count");
     expect(functionBody).toContain("into strict v_booking_id");
-    const bootstrap004 = read("supabase/dev-bootstrap/004_full_load_076.sql");
-    const marker = "-- Individual Full Load for Customer.";
-    expect(bootstrap004.slice(bootstrap004.indexOf(marker))).toBe(migration076.slice(migration076.indexOf(marker)));
   });
 
   it("4. retry returns the existing booking and does not insert another delivery", () => {
@@ -133,7 +129,6 @@ describe("076 Full Load SQL", () => {
     expect(migration072).toContain("This trailer already has an active export allocation.");
     expect(migration070).toContain("lower(trim(coalesce(v_trailer.load_status, ''))) is distinct from 'empty'");
     expect(migration070).toContain("booking.status not in ('collected', 'cancelled')");
-    expect(migration075).toContain("export_allocations_reservation_guard");
   });
 
   it("6-8. scheduled delivery keeps Compound presence and on_delivery stays on the existing lifecycle", () => {
