@@ -137,22 +137,23 @@ export default function VesselTrailerChecksPage() {
             <thead className="bg-slate-50 text-xs uppercase tracking-[0.14em] text-slate-500">
               <tr>
                 <th className="px-3 py-3">Trailer</th>
+                <th className="px-3 py-3">Discharge Time</th>
                 <th className="px-3 py-3">Reception</th>
                 <th className="px-3 py-3">Check</th>
+                <th className="px-3 py-3">Check Time</th>
                 <th className="px-3 py-3">Temperature</th>
                 <th className="px-3 py-3">Front</th>
                 <th className="px-3 py-3">Rear</th>
                 <th className="px-3 py-3">Damage</th>
                 <th className="px-3 py-3">Damage Records</th>
                 <th className="px-3 py-3">Photos</th>
-                <th className="px-3 py-3">Check Time</th>
                 <th className="px-3 py-3">View Check</th>
               </tr>
             </thead>
             <tbody>
               {visibleRows.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-3 py-6 text-sm text-slate-500">
+                  <td colSpan={12} className="px-3 py-6 text-sm text-slate-500">
                     {report.rows.length === 0 ? "No trailers are on this vessel operation." : "No trailers match the current filter."}
                   </td>
                 </tr>
@@ -160,6 +161,7 @@ export default function VesselTrailerChecksPage() {
                 visibleRows.map((row) => (
                   <tr key={row.vesselTrailerId} className="border-t border-slate-200 align-top">
                     <td className="px-3 py-3 font-semibold text-slate-950">{row.trailerNumber}</td>
+                    <td className="px-3 py-3">{formatVesselDateTime(row.dischargedAt)}</td>
                     <td className="px-3 py-3">{row.receptionLabel}</td>
                     <td className="px-3 py-3">
                       <div className="flex flex-col gap-1">
@@ -169,13 +171,13 @@ export default function VesselTrailerChecksPage() {
                         {row.inProgress ? <span className="inline-flex w-fit rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">In Progress</span> : null}
                       </div>
                     </td>
+                    <td className="px-3 py-3">{formatVesselDateTime(row.inspectionCompletedAt)}</td>
                     <td className="px-3 py-3">{row.temperatureRecorded ? "Yes" : "No"}</td>
                     <td className="px-3 py-3">{formatReading(row.frontTemperature)}</td>
                     <td className="px-3 py-3">{formatReading(row.rearTemperature)}</td>
                     <td className="px-3 py-3">{row.hasDamage ? "Yes" : "No"}</td>
                     <td className="px-3 py-3">{row.damageCount}</td>
                     <td className="px-3 py-3">{row.photoCount}</td>
-                    <td className="px-3 py-3">{formatVesselDateTime(row.inspectionCompletedAt)}</td>
                     <td className="px-3 py-3">
                       <Link href={buildTrailerCheckReviewHref(operation.id, row.vesselTrailerId)} className="font-semibold text-cyan-800 underline underline-offset-2">
                         View Check

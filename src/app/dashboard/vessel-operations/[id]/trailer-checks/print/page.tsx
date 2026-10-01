@@ -99,29 +99,31 @@ export default function VesselTrailerChecksPrintPage() {
                 <thead className="bg-slate-100 text-slate-700">
                   <tr>
                     <th className="border border-slate-200 px-3 py-2 text-left">Trailer</th>
+                    <th className="border border-slate-200 px-3 py-2 text-left">Discharge Time</th>
                     <th className="border border-slate-200 px-3 py-2 text-left">Reception</th>
                     <th className="border border-slate-200 px-3 py-2 text-left">Check</th>
+                    <th className="border border-slate-200 px-3 py-2 text-left">Check Time</th>
                     <th className="border border-slate-200 px-3 py-2 text-left">Temperature</th>
                     <th className="border border-slate-200 px-3 py-2 text-left">Damage</th>
                     <th className="border border-slate-200 px-3 py-2 text-left">Photos</th>
-                    <th className="border border-slate-200 px-3 py-2 text-left">Check Time</th>
                   </tr>
                 </thead>
                 <tbody>
                   {report.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="border border-slate-200 px-3 py-4 text-slate-600">No trailers are on this vessel operation.</td>
+                      <td colSpan={8} className="border border-slate-200 px-3 py-4 text-slate-600">No trailers are on this vessel operation.</td>
                     </tr>
                   ) : (
                     report.rows.map((row) => (
                       <tr key={row.vesselTrailerId} className="trailer-print-card align-top">
                         <td className="border border-slate-200 px-3 py-3 font-semibold text-slate-950">{row.trailerNumber}</td>
+                        <td className="border border-slate-200 px-3 py-3">{formatVesselDateTime(row.dischargedAt)}</td>
                         <td className="border border-slate-200 px-3 py-3">{row.receptionLabel}</td>
                         <td className="border border-slate-200 px-3 py-3">{row.checkStatusLabel}{row.inProgress ? " (In Progress)" : ""}</td>
+                        <td className="border border-slate-200 px-3 py-3">{formatVesselDateTime(row.inspectionCompletedAt)}</td>
                         <td className="border border-slate-200 px-3 py-3">{row.temperatureRecorded ? "Yes" : "No"}</td>
                         <td className="border border-slate-200 px-3 py-3">{row.hasDamage ? "Yes" : "No"}</td>
                         <td className="border border-slate-200 px-3 py-3">{row.photoCount}</td>
-                        <td className="border border-slate-200 px-3 py-3">{formatVesselDateTime(row.inspectionCompletedAt)}</td>
                       </tr>
                     ))
                   )}

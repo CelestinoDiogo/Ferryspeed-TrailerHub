@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
-import { VESSEL_OPERATION_LIST_PAGE_SIZE } from "@/lib/vessel-operations";
+import { formatVesselDateTime, VESSEL_OPERATION_LIST_PAGE_SIZE } from "@/lib/vessel-operations";
 import { selectBoatReportTrailers } from "@/lib/reports/boat-report-trailers";
 import {
   buildTrailerCheckReviewHref,
@@ -281,6 +281,63 @@ describe("vessel trailer checks report rows", () => {
   });
 });
 
+describe("trailer checks discharge time", () => {
+  const dischargedAt = "2026-08-01T08:15:00.000Z";
+
+  it("maps discharged_at to dischargedAt", () => {
+    const rows = buildRows({
+      trailers: [baseTrailer({ discharged_at: dischargedAt, inspection_completed_at: null, status: "arrived" })],
+    });
+
+    expect(rows[0]?.dischargedAt).toBe(dischargedAt);
+    expect(formatVesselDateTime(rows[0]?.dischargedAt)).not.toBe("—");
+  });
+
+  it("does not invent a discharge time when discharged_at is null", () => {
+    const rows = buildRows({
+      trailers: [baseTrailer({
+        discharged_at: null,
+        arrival_status: "expected",
+        arrival_record_id: "arrival-1",
+        status: "expected",
+        inspection_completed_at: checkedAt,
+        created_at: "2026-08-01T07:00:00.000Z",
+      })],
+    });
+
+    expect(rows[0]?.dischargedAt).toBeNull();
+    expect(formatVesselDateTime(rows[0]?.dischargedAt)).toBe("—");
+    expect(rows[0]?.inspectionCompletedAt).toBe(checkedAt);
+  });
+
+  it("keeps discharge time when the trailer has not been checked", () => {
+    const rows = buildRows({
+      trailers: [baseTrailer({ discharged_at: dischargedAt, inspection_completed_at: null, status: "arrived" })],
+    });
+
+    expect(rows[0]).toMatchObject({
+      dischargedAt,
+      inspectionCompletedAt: null,
+      checked: false,
+    });
+  });
+
+  it("keeps discharge time and check time independent when both exist", () => {
+    const rows = buildRows({
+      trailers: [baseTrailer({
+        discharged_at: dischargedAt,
+        inspection_completed_at: checkedAt,
+        status: "inspected",
+      })],
+    });
+
+    expect(rows[0]?.dischargedAt).toBe(dischargedAt);
+    expect(rows[0]?.inspectionCompletedAt).toBe(checkedAt);
+    expect(rows[0]?.dischargedAt).not.toBe(rows[0]?.inspectionCompletedAt);
+    expect(rows[0]?.checked).toBe(true);
+  });
+});
+
 describe("vessel trailer checks report loader", () => {
   it("loads a vessel with zero trailers without querying child evidence", async () => {
     const queried = new Set<string>();
@@ -348,6 +405,8 @@ describe("trailer checks report contracts", () => {
   it("opens view check for the row vessel trailer in review mode", () => {
     expect(reportPage).toContain("buildTrailerCheckReviewHref(operation.id, row.vesselTrailerId)");
     expect(reportPage).toContain("View Check");
+    expect(reportPage).toContain(">Discharge Time</th>");
+    expect(reportPage).toContain("formatVesselDateTime(row.dischargedAt)");
   });
 
   it("keeps review mode read-only and hides mutation actions", () => {
@@ -365,6 +424,8 @@ describe("trailer checks report contracts", () => {
   it("prints every trailer and does not print the photo grid", () => {
     expect(printPage).toContain("report.rows.map((row) => (");
     expect(printPage).toContain(">Trailer</th>");
+    expect(printPage).toContain(">Discharge Time</th>");
+    expect(printPage).toContain("formatVesselDateTime(row.dischargedAt)");
     expect(printPage).toContain(">Reception</th>");
     expect(printPage).toContain(">Check</th>");
     expect(printPage).toContain(">Temperature</th>");
@@ -382,6 +443,7 @@ describe("trailer checks report contracts", () => {
   it("does not sign photo urls or use service role in the list loader", () => {
     expect(loaderSource).toContain("fetchAllVesselPagedRows");
     expect(loaderSource).toContain("isVesselTrailerInspectionComplete");
+    expect(loaderSource).toContain("dischargedAt: trailer.discharged_at ?? null");
     expect(loaderSource).not.toContain("createSignedUrl");
     expect(loaderSource).not.toContain("service_role");
     expect(loaderSource).not.toContain("storage_path");
@@ -392,6 +454,8 @@ describe("trailer checks report contracts", () => {
     expect(summaryPage).toContain("temperature-required or damaged");
     expect(summaryPrintPage).toContain("selectBoatReportTrailers");
     expect(summaryPrintPage).toContain("Temperature-required and damaged trailers only.");
+    expect(summaryPrintPage).toContain(">Discharged Time</th>");
+    expect(summaryPrintPage).toContain("formatVesselDateTime(trailer.dischargedAt)");
     expect(selectBoatReportTrailers([
       { id: "neither", temperatureRequired: false, hasDamage: false },
       { id: "temp", temperatureRequired: true, hasDamage: false },

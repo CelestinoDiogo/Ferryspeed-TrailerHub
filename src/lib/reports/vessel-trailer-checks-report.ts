@@ -26,6 +26,7 @@ export type VesselTrailerChecksOperation = {
 export type VesselTrailerChecksReportRow = {
   vesselTrailerId: string;
   trailerNumber: string;
+  dischargedAt: string | null;
   receptionLabel: string;
   checked: boolean;
   checkStatusLabel: string;
@@ -227,6 +228,7 @@ export function buildVesselTrailerChecksReportRows(input: {
     rows.push({
       vesselTrailerId,
       trailerNumber: trailer.trailer_number?.trim() || "—",
+      dischargedAt: trailer.discharged_at ?? null,
       receptionLabel: getTrailerChecksReceptionLabel(trailer),
       checked,
       checkStatusLabel: getTrailerCheckStatusLabel(checked, hasDamage),
