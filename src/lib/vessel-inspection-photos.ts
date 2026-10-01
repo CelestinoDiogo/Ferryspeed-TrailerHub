@@ -13,6 +13,29 @@ const MAX_PHOTO_SIZE_BYTES = 10 * 1024 * 1024;
 export const VESSEL_INSPECTION_PHOTO_BUCKET =
   "vessel-inspection-photos";
 
+export const VESSEL_INSPECTION_PHOTO_SIGNED_URL_TTL_SECONDS = 60 * 60;
+
+type InspectionPhotoUrlSigner = {
+  createSignedUrl: (
+    path: string,
+    expiresIn: number,
+  ) => Promise<{ data: { signedUrl?: string | null } | null }>;
+};
+
+export async function resolveInspectionPhotoPreviewUrl(
+  signer: InspectionPhotoUrlSigner,
+  storagePath: string,
+  ttlSeconds = VESSEL_INSPECTION_PHOTO_SIGNED_URL_TTL_SECONDS,
+) {
+  try {
+    const signedResult = await signer.createSignedUrl(storagePath, ttlSeconds);
+    const signedUrl = signedResult.data?.signedUrl?.trim();
+    return signedUrl || null;
+  } catch {
+    return null;
+  }
+}
+
 export const VESSEL_INSPECTION_PHOTO_INPUT_ACCEPT =
   "image/jpeg,image/png,image/webp";
 

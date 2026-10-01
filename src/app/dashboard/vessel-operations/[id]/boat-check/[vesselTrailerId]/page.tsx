@@ -28,6 +28,7 @@ import {
   type VesselOperationTrailerRecord,
 } from "@/lib/vessel-operations";
 import {
+  resolveInspectionPhotoPreviewUrl,
   saveVesselInspectionPhoto,
   VESSEL_INSPECTION_PHOTO_BUCKET,
   VESSEL_INSPECTION_PHOTO_INPUT_ACCEPT,
@@ -83,7 +84,6 @@ const DAMAGE_SEVERITY_LABELS: Record<(typeof LIVE_VESSEL_INSPECTION_DAMAGE_SEVER
 };
 
 const MAX_PHOTO_SIZE = 10 * 1024 * 1024;
-const PHOTO_SIGNED_URL_TTL_SECONDS = 60 * 60;
 const INSPECTION_PHOTO_BUCKET = VESSEL_INSPECTION_PHOTO_BUCKET;
 const ACCEPTED_PHOTO_INPUT_ACCEPT = VESSEL_INSPECTION_PHOTO_INPUT_ACCEPT;
 const ACCEPTED_PHOTO_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -150,18 +150,6 @@ const isStorageConfigurationError = (errorMessage: string) => {
 };
 
 const asSupabaseErrorLike = (error: unknown) => error as SupabaseErrorLike;
-
-const resolveInspectionPhotoPreviewUrl = async (storagePath: string) => {
-  const signedResult = await supabase.storage
-    .from(INSPECTION_PHOTO_BUCKET)
-    .createSignedUrl(storagePath, PHOTO_SIGNED_URL_TTL_SECONDS);
-
-  return (
-    signedResult.data?.signedUrl ??
-    supabase.storage.from(INSPECTION_PHOTO_BUCKET).getPublicUrl(storagePath).data.publicUrl ??
-    null
-  );
-};
 
 const loadInspectionPhotoRows = async (targetVesselTrailerId: string) => {
   const baseSelect = "id, trailer_id, trailer_number, vessel_operation_id, category, storage_path, file_name, description, uploaded_at, uploaded_by";
@@ -484,7 +472,7 @@ function VesselInspectionPageContent() {
 
           return {
             ...photo,
-            previewUrl: await resolveInspectionPhotoPreviewUrl(storagePath),
+            previewUrl: await resolveInspectionPhotoPreviewUrl(supabase.storage.from(INSPECTION_PHOTO_BUCKET), storagePath),
           } satisfies PhotoView;
         }),
       );
@@ -647,7 +635,7 @@ function VesselInspectionPageContent() {
 
           nextPhotos.push({
             ...(row as VesselInspectionPhotoRecord),
-            previewUrl: await resolveInspectionPhotoPreviewUrl(storagePath),
+            previewUrl: await resolveInspectionPhotoPreviewUrl(supabase.storage.from(INSPECTION_PHOTO_BUCKET), storagePath),
           });
         } catch (photoError) {
           const message = photoError instanceof Error ? photoError.message : "Unable to save photo metadata.";
@@ -1328,16 +1316,39 @@ function VesselInspectionPageContent() {
             <div className="mt-3 grid gap-3 grid-cols-2 lg:grid-cols-4">
               {photos.length === 0 ? <div className="col-span-full rounded-2xl border border-white/10 bg-slate-950/50 px-4 py-3 text-sm text-slate-400">No saved photos yet.</div> : null}
               {photos.map((photo) => (
-                <button key={photo.id} type="button" onClick={() => photo.previewUrl && setSelectedPreview({ url: photo.previewUrl, title: photo.file_name ?? "Photo" })} className="overflow-hidden rounded-2xl border border-white/10 bg-slate-950/70 text-left">
+                <div
+                  key={photo.id}
+                  role="button"
+                  tabIndex={photo.previewUrl ? 0 : -1}
+                  data-saved-inspection-photo=""
+                  onClick={() => {
+                    if (!photo.previewUrl) {
+                      return;
+                    }
+                    setSelectedPreview({ url: photo.previewUrl, title: photo.file_name ?? "Photo" });
+                  }}
+                  onKeyDown={(event) => {
+                    if (!photo.previewUrl || (event.key !== "Enter" && event.key !== " ")) {
+                      return;
+                    }
+                    event.preventDefault();
+                    setSelectedPreview({ url: photo.previewUrl, title: photo.file_name ?? "Photo" });
+                  }}
+                  className="overflow-hidden rounded-2xl border border-white/10 bg-slate-950/70 text-left"
+                >
                   <div className="relative aspect-video w-full bg-slate-950">
-                    {photo.previewUrl ? <Image src={photo.previewUrl} alt={photo.file_name ?? "Inspection photo"} fill className="object-cover" /> : null}
+                    {photo.previewUrl ? (
+                      <img src={photo.previewUrl} alt={photo.file_name ?? "Inspection photo"} className="absolute inset-0 h-full w-full object-cover" />
+                    ) : (
+                      <div className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs text-slate-400">Photo unavailable</div>
+                    )}
                   </div>
                   <div className="p-3 text-xs text-slate-300">
                     <p className="font-semibold text-white">{photo.file_name ?? photo.category ?? "Photo"}</p>
                     <p>{photo.category ?? "Saved"}</p>
                     <p>{formatVesselDateTime(photo.uploaded_at)}</p>
                   </div>
-                </button>
+                </div>
               ))}
             </div>
           </div>
@@ -1423,7 +1434,7 @@ function VesselInspectionPageContent() {
                 <button type="button" onClick={() => setSelectedPreview(null)} className="rounded-2xl border border-white/10 bg-slate-800 px-3 py-2 text-sm text-white">Close</button>
               </div>
               <div className="relative h-[70vh] w-[85vw] max-w-4xl">
-                <Image src={selectedPreview.url} alt={selectedPreview.title} fill className="object-contain" />
+                <img src={selectedPreview.url} alt={selectedPreview.title} className="absolute inset-0 h-full w-full object-contain" />
               </div>
             </div>
           </div>
