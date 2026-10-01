@@ -869,6 +869,7 @@ export default function VesselSummaryPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               <Link href={`/dashboard/vessel-operations/${operation.id}`} className="rounded-2xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50">Back to Operation</Link>
+              <Link href={`/dashboard/vessel-operations/${operation.id}/trailer-checks`} className="rounded-2xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50">Trailer Checks Report</Link>
               <Link href={`/dashboard/vessel-operations/${operation.id}/print`} className="rounded-2xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800">Print Report</Link>
               {completed ? (
                 <button

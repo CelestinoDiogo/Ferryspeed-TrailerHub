@@ -636,6 +636,8 @@ function VesselArrivalsPageContent() {
             </div>
             <div className="flex flex-wrap gap-2">
               <PrintButton label="Print / Export" disabled={isLoading || visibleTrailers.length === 0} />
+              <Link href={`/dashboard/vessel-operations/${operation.id}/summary`} className="rounded-2xl border border-cyan-400/30 bg-cyan-500/15 px-4 py-2 text-sm font-semibold text-cyan-100 hover:bg-cyan-500/25">Temperature Report</Link>
+              <Link href={`/dashboard/vessel-operations/${operation.id}/trailer-checks`} className="rounded-2xl border border-cyan-400/30 bg-cyan-500/15 px-4 py-2 text-sm font-semibold text-cyan-100 hover:bg-cyan-500/25">Trailer Checks Report</Link>
               <Link href={`/dashboard/vessel-operations/${operation.id}`} className="rounded-2xl border border-white/10 bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700">Operation</Link>
             </div>
           </div>

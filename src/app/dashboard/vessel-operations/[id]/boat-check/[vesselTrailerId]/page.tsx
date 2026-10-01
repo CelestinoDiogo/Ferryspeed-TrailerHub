@@ -188,6 +188,7 @@ function VesselInspectionPageContent() {
   const operationId = typeof params?.id === "string" ? params.id : "";
   const vesselTrailerId = typeof params?.vesselTrailerId === "string" ? params.vesselTrailerId : "";
   const returnTo = resolveSafeReturnTo(searchParams.get("returnTo"), `/dashboard/vessel-operations/${operationId}`);
+  const isReviewMode = searchParams.get("mode") === "review";
 
   const [operation, setOperation] = useState<VesselOperationRecord | null>(null);
   const [trailer, setTrailer] = useState<VesselOperationTrailerRecord | null>(null);
@@ -227,7 +228,7 @@ function VesselInspectionPageContent() {
   const [isSendingDamageEmail, setIsSendingDamageEmail] = useState(false);
   const [isDraftingDamageEmail, setIsDraftingDamageEmail] = useState(false);
   const [damageEmailAlreadySent, setDamageEmailAlreadySent] = useState(false);
-  const isReadOnly = operation?.status === "completed" || operation?.status === "cancelled";
+  const isReadOnly = isReviewMode || operation?.status === "completed" || operation?.status === "cancelled";
 
   useEffect(() => {
     selectedPhotosRef.current = selectedPhotos;
@@ -285,7 +286,7 @@ function VesselInspectionPageContent() {
   }, []);
 
   const addSelectedPhotos = useCallback((files: FileList | null, source: "camera" | "upload") => {
-    if (!files || files.length === 0) {
+    if (isReviewMode || !files || files.length === 0) {
       return;
     }
 
@@ -335,7 +336,7 @@ function VesselInspectionPageContent() {
     });
 
     setPhotoSelectionError(rejectionMessages.length > 0 ? rejectionMessages.join(" ") : null);
-  }, []);
+  }, [isReviewMode]);
 
   const loadInspection = useCallback(async () => {
     if (!operationId || !vesselTrailerId) {
@@ -417,7 +418,7 @@ function VesselInspectionPageContent() {
         trailerRow.arrival_status === "arrived" &&
         trailerRow.status !== "inspected";
 
-      if (canStartInspectionNow && !trailerRow.inspection_started_at) {
+      if (canStartInspectionNow && !trailerRow.inspection_started_at && !isReviewMode) {
         const nowIso = new Date().toISOString();
         const { data: startRow, error: startError } = await supabase
           .from("vessel_operation_trailers")
@@ -525,7 +526,7 @@ function VesselInspectionPageContent() {
     } finally {
       setIsLoading(false);
     }
-  }, [operationId, vesselTrailerId]);
+  }, [isReviewMode, operationId, vesselTrailerId]);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -672,6 +673,9 @@ function VesselInspectionPageContent() {
   );
 
   const handleUploadSelectedPhotos = useCallback(async () => {
+    if (isReviewMode) {
+      return;
+    }
     if (!operation || !trailer) {
       setError("Unable to load the current trailer for photo upload.");
       return;
@@ -743,9 +747,13 @@ function VesselInspectionPageContent() {
     } finally {
       setIsUploadingPhotos(false);
     }
-  }, [clearSelectedPhotos, isUploadingPhotos, loadInspection, operation, selectedPhotos.length, trailer, uploadSelectedPhotos]);
+  }, [clearSelectedPhotos, isReviewMode, isUploadingPhotos, loadInspection, operation, selectedPhotos.length, trailer, uploadSelectedPhotos]);
 
   const handleSaveInspection = useCallback(async () => {
+    if (isReviewMode) {
+      return;
+    }
+
     if (!operation || !trailer) {
       return;
     }
@@ -949,6 +957,7 @@ function VesselInspectionPageContent() {
     router,
     trailer,
     temperatureTolerance,
+    isReviewMode,
     returnTo,
     vesselTrailerId,
     loadInspection,
@@ -989,7 +998,7 @@ function VesselInspectionPageContent() {
   );
 
   useEffect(() => {
-    if (!operationId || !vesselTrailerId) {
+    if (isReviewMode || !operationId || !vesselTrailerId) {
       return;
     }
 
@@ -998,9 +1007,13 @@ function VesselInspectionPageContent() {
         setDamageEmailAlreadySent(payload.lastSend?.delivery_status === "sent");
       })
       .catch(() => undefined);
-  }, [operationId, requestDamageEmailApi, vesselTrailerId]);
+  }, [isReviewMode, operationId, requestDamageEmailApi, vesselTrailerId]);
 
   const handleDraftDamageEmail = useCallback(async () => {
+    if (isReviewMode) {
+      return;
+    }
+
     setIsDraftingDamageEmail(true);
     setDamageEmailStatus(null);
     try {
@@ -1012,9 +1025,13 @@ function VesselInspectionPageContent() {
     } finally {
       setIsDraftingDamageEmail(false);
     }
-  }, [requestDamageEmailApi, vesselTrailerId]);
+  }, [isReviewMode, requestDamageEmailApi, vesselTrailerId]);
 
   const handleSendDamageEmail = useCallback(async () => {
+    if (isReviewMode) {
+      return;
+    }
+
     setIsSendingDamageEmail(true);
     setDamageEmailStatus(null);
     try {
@@ -1036,7 +1053,7 @@ function VesselInspectionPageContent() {
     } finally {
       setIsSendingDamageEmail(false);
     }
-  }, [damageEmailAlreadySent, damageEmailWording, requestDamageEmailApi, vesselTrailerId]);
+  }, [damageEmailAlreadySent, damageEmailWording, isReviewMode, requestDamageEmailApi, vesselTrailerId]);
 
   if (isLoading) {
     return (
@@ -1089,7 +1106,7 @@ function VesselInspectionPageContent() {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.3em] text-cyan-400">Ferryspeed TrailerHub</p>
-              <h1 className="mt-2 text-2xl font-semibold sm:text-3xl">{hasExistingInspection ? "Update Inspection" : "Start Inspection"}</h1>
+              <h1 className="mt-2 text-2xl font-semibold sm:text-3xl">{isReviewMode ? "Inspection Review" : hasExistingInspection ? "Update Inspection" : "Start Inspection"}</h1>
               <p className="mt-2 text-sm text-slate-300">{operation.vessel_name ?? "Unnamed vessel"} - {trailer.trailer_number ?? "Trailer"}</p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1098,7 +1115,7 @@ function VesselInspectionPageContent() {
               </Link>
               {previousTrailer ? (
                 <Link
-                  href={`/dashboard/vessel-operations/${operation.id}/boat-check/${previousTrailer.id}?returnTo=${encodeURIComponent(returnTo)}`}
+                  href={`/dashboard/vessel-operations/${operation.id}/boat-check/${previousTrailer.id}?${isReviewMode ? "mode=review&" : ""}returnTo=${encodeURIComponent(returnTo)}`}
                   className="rounded-2xl border border-white/10 bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
                 >
                   Previous Trailer
@@ -1106,7 +1123,7 @@ function VesselInspectionPageContent() {
               ) : null}
               {nextTrailer ? (
                 <Link
-                  href={`/dashboard/vessel-operations/${operation.id}/boat-check/${nextTrailer.id}?returnTo=${encodeURIComponent(returnTo)}`}
+                  href={`/dashboard/vessel-operations/${operation.id}/boat-check/${nextTrailer.id}?${isReviewMode ? "mode=review&" : ""}returnTo=${encodeURIComponent(returnTo)}`}
                   className="rounded-2xl border border-white/10 bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
                 >
                   Next Trailer
@@ -1245,6 +1262,7 @@ function VesselInspectionPageContent() {
 
         <section className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 shadow-lg shadow-black/20 backdrop-blur sm:p-6">
           <p className="text-sm font-semibold uppercase tracking-[0.3em] text-cyan-400">Photos</p>
+          {isReviewMode ? null : (
           <div className="mt-4 flex flex-col gap-3 sm:flex-row">
             <label className="inline-flex cursor-pointer items-center justify-center rounded-2xl bg-cyan-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400">
               Take Photo
@@ -1278,12 +1296,13 @@ function VesselInspectionPageContent() {
               />
             </label>
           </div>
+          )}
 
-          {photoSelectionError ? <div className="mt-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">{photoSelectionError}</div> : null}
-          {selectedPhotos.length > 0 ? <div className="mt-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-100">{selectedPhotos.length} new photo{selectedPhotos.length === 1 ? " is" : "s are"} selected. Use Upload Photo to start the upload.</div> : null}
+          {isReviewMode || !photoSelectionError ? null : <div className="mt-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">{photoSelectionError}</div>}
+          {isReviewMode || selectedPhotos.length === 0 ? null : <div className="mt-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-100">{selectedPhotos.length} new photo{selectedPhotos.length === 1 ? " is" : "s are"} selected. Use Upload Photo to start the upload.</div>}
           {isUploadingPhotos ? <div className="mt-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-100">Uploading selected photos to Supabase Storage...</div> : null}
 
-          {selectedPhotos.length > 0 ? (
+          {!isReviewMode && selectedPhotos.length > 0 ? (
             <div className="mt-3 flex flex-col gap-3 sm:flex-row">
               <button
                 type="button"
@@ -1323,6 +1342,7 @@ function VesselInspectionPageContent() {
             </div>
           </div>
 
+          {isReviewMode ? null : (
           <div className="mt-5">
             <p className="text-xs font-semibold uppercase tracking-[0.25em] text-slate-400">New Photos</p>
             <div className="mt-3 grid gap-3 grid-cols-2 lg:grid-cols-4">
@@ -1349,16 +1369,19 @@ function VesselInspectionPageContent() {
               ))}
             </div>
           </div>
+          )}
 
         </section>
 
+        {isReviewMode ? null : (
         <section className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 shadow-lg shadow-black/20 backdrop-blur sm:p-6">
           <button type="button" onClick={() => void handleSaveInspection()} disabled={isSaving || isUploadingPhotos || isReadOnly} className="w-full rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60">
             {isSaving ? "Saving..." : isUploadingPhotos ? "Upload in Progress" : isReadOnly ? "Read Only" : hasExistingInspection ? "Update Inspection" : "Save Inspection"}
           </button>
         </section>
+        )}
 
-        {damageChoice === "yes" ? (
+        {!isReviewMode && damageChoice === "yes" ? (
           <section className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-5 shadow-lg shadow-black/20">
             <p className="text-sm font-semibold uppercase tracking-[0.3em] text-amber-200">Damage Email</p>
             <p className="mt-2 text-sm text-amber-100">Send only after the damage record and photos are complete. This does not replace saving the inspection.</p>
