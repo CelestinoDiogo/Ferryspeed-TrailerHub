@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   assembleDirectTrailerReport,
   buildDirectTrailerCsv,
+  DIRECT_TRAILER_DEPARTED,
   DIRECT_TRAILER_NOT_RECEIVED,
   DIRECT_TRAILER_NO_POSITION,
   DIRECT_TRAILER_WAITING_COMPOUND,
@@ -40,6 +41,7 @@ const trailer = (overrides: Partial<DirectTrailerCurrentInput> = {}): DirectTrai
   compound_position: "P01",
   load_status: "Loaded",
   operational_status: "In Compound",
+  departure_date: null,
   consignee: "Depot",
   customer: "Post Office",
   ...overrides,
@@ -144,26 +146,64 @@ describe("direct trailers report assembly", () => {
     expect(rows[0]?.deliveryStatus).toBe("scheduled");
   });
 
-  it("labels Waiting Compound from the current trailer operational state and keeps a bay when one exists", () => {
+  it("labels current position by departed, waiting compound, bay, not received, then fallback", () => {
+    expect(directTrailerCurrentPosition({
+      arrivalRecordId: "trailer-1",
+      compoundPosition: null,
+      operationalStatus: "In Compound",
+      departureDate: "2026-10-02",
+    })).toBe(DIRECT_TRAILER_DEPARTED);
+    expect(directTrailerCurrentPosition({
+      arrivalRecordId: "trailer-1",
+      compoundPosition: "P02",
+      operationalStatus: "Departed",
+      departureDate: null,
+    })).toBe(DIRECT_TRAILER_DEPARTED);
+
     expect(directTrailerCurrentPosition({
       arrivalRecordId: "trailer-1",
       compoundPosition: null,
       operationalStatus: "Awaiting Position",
-    })).toBe(DIRECT_TRAILER_WAITING_COMPOUND);
-    expect(directTrailerCurrentPosition({
-      arrivalRecordId: "trailer-1",
-      compoundPosition: null,
-      operationalStatus: "waiting_for_compound",
+      departureDate: null,
     })).toBe(DIRECT_TRAILER_WAITING_COMPOUND);
     expect(directTrailerCurrentPosition({
       arrivalRecordId: "trailer-1",
       compoundPosition: "P12",
-      operationalStatus: "Awaiting Position",
-    })).toBe("P12");
+      operationalStatus: "waiting_for_compound",
+      departureDate: null,
+    })).toBe(DIRECT_TRAILER_WAITING_COMPOUND);
+
+    expect(directTrailerCurrentPosition({
+      arrivalRecordId: "trailer-1",
+      compoundPosition: "p2",
+      operationalStatus: "In Compound",
+      departureDate: null,
+    })).toBe("P02");
+    expect(directTrailerCurrentPosition({
+      arrivalRecordId: "trailer-1",
+      compoundPosition: "P50",
+      operationalStatus: "In Compound",
+      departureDate: null,
+    })).toBe("P50");
+    expect(directTrailerCurrentPosition({
+      arrivalRecordId: "trailer-1",
+      compoundPosition: "p80",
+      operationalStatus: "In Compound",
+      departureDate: null,
+    })).toBe("P80");
+
+    expect(directTrailerCurrentPosition({
+      arrivalRecordId: null,
+      compoundPosition: null,
+      operationalStatus: null,
+      departureDate: null,
+    })).toBe(DIRECT_TRAILER_NOT_RECEIVED);
+
     expect(directTrailerCurrentPosition({
       arrivalRecordId: "trailer-1",
       compoundPosition: null,
       operationalStatus: "On Delivery",
+      departureDate: null,
     })).toBe(DIRECT_TRAILER_NO_POSITION);
   });
 
@@ -189,6 +229,26 @@ describe("direct trailers report assembly", () => {
       deliveryStatus: null,
       loadStatus: "Loaded",
       vesselName: "Commodore Clipper",
+    });
+  });
+
+  it("shows Departed for a received trailer that has left, and keeps the stored load status", () => {
+    const rows = assembleDirectTrailerReport({
+      vesselTrailers: [marked({ load_status: "Empty" })],
+      operations: [operation],
+      trailers: [trailer({
+        compound_position: null,
+        load_status: "Loaded",
+        operational_status: "Departed",
+        departure_date: "2026-10-02",
+      })],
+      bookings: [],
+    });
+
+    expect(rows[0]).toMatchObject({
+      currentPosition: DIRECT_TRAILER_DEPARTED,
+      loadStatus: "Loaded",
+      receptionStatus: "Received",
     });
   });
 });

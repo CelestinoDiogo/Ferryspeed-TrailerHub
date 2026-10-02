@@ -17,7 +17,7 @@ const VESSEL_TRAILER_SELECT =
 
 const OPERATION_SELECT = "id, vessel_name, sailing_reference, expected_arrival_at";
 
-const TRAILER_SELECT = "id, compound_position, load_status, operational_status, consignee, customer";
+const TRAILER_SELECT = "id, compound_position, load_status, operational_status, departure_date, consignee, customer";
 
 const BOOKING_SELECT = "id, trailer_id, status, delivery_date, delivery_time, consignee, delivery_location, created_at";
 

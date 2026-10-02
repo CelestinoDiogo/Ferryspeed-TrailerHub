@@ -1,4 +1,5 @@
 import { isCurrentStockCheckAwaitingStatus } from "@/lib/compound-stock-check-expected";
+import { isDepartedHistoricalTrailer } from "@/lib/imports/current-trailer-match";
 import { buildCsv } from "@/lib/reports/csv-export";
 import { normalizeCompoundPosition, VESSEL_OPERATIONAL_TIMEZONE, formatVesselDate, formatVesselDateTime } from "@/lib/vessel-operations";
 
@@ -7,6 +8,7 @@ export const DIRECT_TRAILERS_REPORT_TITLE = "Direct Trailers / Full Loads";
 export const DIRECT_TRAILERS_MARK_NOTE =
   "Trailers marked Full Load for Customer before reception. Direct is the operational name for that mark. A row does not by itself prove Full Load reception was completed.";
 
+export const DIRECT_TRAILER_DEPARTED = "Departed";
 export const DIRECT_TRAILER_NOT_RECEIVED = "Not yet received";
 export const DIRECT_TRAILER_WAITING_COMPOUND = "Waiting Compound";
 export const DIRECT_TRAILER_NO_POSITION = "No current position";
@@ -88,6 +90,7 @@ export type DirectTrailerCurrentInput = {
   compound_position: string | null;
   load_status: string | null;
   operational_status: string | null;
+  departure_date: string | null;
   consignee: string | null;
   customer: string | null;
 };
@@ -164,9 +167,17 @@ export function directTrailerCurrentPosition(input: {
   arrivalRecordId?: string | null;
   compoundPosition?: string | null;
   operationalStatus?: string | null;
+  departureDate?: string | null;
 }) {
-  if (!input.arrivalRecordId) {
-    return DIRECT_TRAILER_NOT_RECEIVED;
+  if (isDepartedHistoricalTrailer({
+    departure_date: input.departureDate,
+    operational_status: input.operationalStatus,
+  })) {
+    return DIRECT_TRAILER_DEPARTED;
+  }
+
+  if (isCurrentStockCheckAwaitingStatus(input.operationalStatus)) {
+    return DIRECT_TRAILER_WAITING_COMPOUND;
   }
 
   const bay = normalizeCompoundPosition(input.compoundPosition);
@@ -174,8 +185,8 @@ export function directTrailerCurrentPosition(input: {
     return bay;
   }
 
-  if (isCurrentStockCheckAwaitingStatus(input.operationalStatus)) {
-    return DIRECT_TRAILER_WAITING_COMPOUND;
+  if (!input.arrivalRecordId) {
+    return DIRECT_TRAILER_NOT_RECEIVED;
   }
 
   return DIRECT_TRAILER_NO_POSITION;
@@ -288,6 +299,7 @@ export function assembleDirectTrailerReport(input: {
           arrivalRecordId: vesselTrailer.arrival_record_id,
           compoundPosition: trailer?.compound_position,
           operationalStatus: trailer?.operational_status,
+          departureDate: trailer?.departure_date,
         }),
         loadStatus: trailer ? trimToNull(trailer.load_status) ?? trimToNull(vesselTrailer.load_status) : trimToNull(vesselTrailer.load_status),
         deliveryStatus: normalizeStatus(booking?.status) || null,

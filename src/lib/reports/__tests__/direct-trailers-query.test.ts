@@ -102,7 +102,7 @@ describe("direct trailers query", () => {
         { id: "vo-1", vessel_name: "Commodore Clipper", sailing_reference: "CC-100", expected_arrival_at: "2026-10-02T06:00:00.000Z" },
       ],
       trailers: [
-        { id: "trailer-1", compound_position: null, load_status: "Loaded", operational_status: "Awaiting Position", consignee: null, customer: "Post Office" },
+        { id: "trailer-1", compound_position: null, load_status: "Loaded", operational_status: "Awaiting Position", departure_date: null, consignee: null, customer: "Post Office" },
         { id: "fleet-other", compound_position: "P01", load_status: "Empty", operational_status: "In Compound", consignee: "Wrong", customer: "Wrong" },
       ],
       delivery_bookings: [
@@ -144,6 +144,7 @@ describe("direct trailers query", () => {
   it("does not use planned destination, the waiting list, or an alternate trailer relationship", () => {
     expect(querySource).toContain('.eq("full_load_for_customer", true)');
     expect(querySource).toContain('supabase.from("trailers").select(TRAILER_SELECT).in("id", chunk)');
+    expect(querySource).toContain("departure_date");
     expect(querySource).toContain('supabase.from("delivery_bookings").select(BOOKING_SELECT).in("trailer_id", chunk)');
     expect(querySource).not.toContain("planned_destination");
     expect(querySource).not.toContain("compound_waiting_list");
