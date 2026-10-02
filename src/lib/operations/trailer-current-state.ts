@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
 import {
   isDeliveryOffCompoundStatus,
   isExportAllocationOffCompoundStatus,
@@ -81,7 +82,7 @@ export const hasValidCompoundBay = (value?: string | null) => {
   }
 
   const numericValue = Number(match[2]);
-  return Number.isFinite(numericValue) && numericValue >= 1 && numericValue <= 50;
+  return Number.isFinite(numericValue) && numericValue >= 1 && numericValue <= COMPOUND_CAPACITY;
 };
 
 export const isStaleCompoundOperationalStatus = (value?: string | null) => {

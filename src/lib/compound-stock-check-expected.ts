@@ -75,7 +75,7 @@ export const shouldOfferStartStockCheck = ({
 }) => !isLoading && !openStockCheck && !pageError;
 
 export const STOCK_CHECK_EXPECTED_PREDICATE =
-  "Group A: isTrailerPresentInCompoundInventory (canonical P01-P50). Group B: compound-eligible, no valid P01-P50, and current presence via active formal waiting (status=waiting) or operational_status Awaiting Position / Waiting for Compound. Export off-compound, Delivery off-compound, Local, departed, cancelled waiting, historical arrival_date-only, and no-bay without a current awaiting signal are excluded.";
+  "Group A: isTrailerPresentInCompoundInventory (canonical P01-P80). Group B: compound-eligible, no valid P01-P80, and current presence via active formal waiting (status=waiting) or operational_status Awaiting Position / Waiting for Compound. Export off-compound, Delivery off-compound, Local, departed, cancelled waiting, historical arrival_date-only, and no-bay without a current awaiting signal are excluded.";
 
 const toAvailabilityInput = (trailer: CanonicalStockCheckTrailer) => ({
   id: trailer.id,

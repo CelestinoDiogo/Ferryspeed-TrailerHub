@@ -9,6 +9,7 @@ import { PrintHeader } from "@/components/print/print-header";
 import { PrintReportLayout } from "@/components/print/print-report-layout";
 import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
 import { returnLocalTrailerToMainList, LocalTrailerReturnError } from "@/lib/operations/return-local-trailer-to-main-list";
 import { resolveAuditOperatorName } from "@/lib/trailer-audit-log";
 import { supabase } from "@/lib/supabase";
@@ -145,7 +146,7 @@ export default function LocalTrailersPage() {
               <p className="text-sm font-semibold uppercase tracking-[0.3em] text-cyan-400">Ferryspeed TrailerHub</p>
               <h1 className="mt-2 text-2xl font-semibold sm:text-3xl">Local Trailers</h1>
               <p className="mt-2 max-w-2xl text-sm text-slate-300 sm:text-base">
-                Active local trailers that are excluded from Compound occupancy. Return to Main List without a bay, or optionally assign an unoccupied P01–P50.
+                Active local trailers that are excluded from Compound occupancy. Return to Main List without a bay, or optionally assign an unoccupied P01–P{String(COMPOUND_CAPACITY).padStart(2, "0")}.
               </p>
             </div>
             <Link

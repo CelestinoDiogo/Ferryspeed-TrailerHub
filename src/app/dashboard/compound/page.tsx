@@ -27,8 +27,10 @@ import {
 } from "@/lib/export-allocation";
 import {
   buildCompoundHeatmap,
+  COMPOUND_POSITIONS,
   compoundLocationSignalTypes,
   moveCompoundTrailer,
+  normalizeCompoundPosition,
   type CompoundLocationSignal,
   type CompoundMovementRecord,
   type CompoundPositionSnapshot,
@@ -110,7 +112,6 @@ type SortOption = "trailer_asc" | "trailer_desc" | "position" | "arrival_desc";
 // Constants
 // ============================================================================
 
-const COMPOUND_POSITIONS = Array.from({ length: 50 }, (_, index) => `P${String(index + 1).padStart(2, "0")}`);
 const QUICK_TRAILER_PREFIXES = ["PRO", "PFC", "FS"] as const;
 const PREFIX_FILTER_ALL = "all";
 const DEFAULT_SORT: SortOption = "trailer_asc";
@@ -118,16 +119,6 @@ const DEFAULT_SORT: SortOption = "trailer_asc";
 // ============================================================================
 // Helpers
 // ============================================================================
-
-const normalizeCompoundPosition = (value?: string | null): string | null => {
-  const trimmed = value?.trim().toUpperCase();
-  if (!trimmed) return null;
-  const match = trimmed.match(/^(P|A)?0*(\d{1,2})$/);
-  if (!match) return null;
-  const numericValue = Number(match[2]);
-  if (numericValue < 1 || numericValue > 50) return null;
-  return `P${numericValue.toString().padStart(2, "0")}`;
-};
 
 const formatTime = (value?: string | null): string => {
   if (!value) return "";

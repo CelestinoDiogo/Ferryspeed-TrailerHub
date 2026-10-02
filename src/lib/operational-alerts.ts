@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/database.types";
 import { supabase } from "@/lib/supabase";
 import { normalizeExportAllocationRecord, type ExportAllocationRecord, type ExportAllocationStatus, buildActiveDeliveryStatusByTrailerId, buildActiveExportStatusByTrailerId, DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES, isTrailerPresentInCompoundInventory } from "@/lib/export-allocation";
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
 import { isCancelledStockCheckStatus, normalizeTrailerNumber } from "@/lib/compound-stock-check";
 
 export type OperationalAlertRow = Database["public"]["Tables"]["operational_alerts"]["Row"];
@@ -1465,7 +1466,7 @@ const buildTargetAlerts = (
     }
   }
 
-  const occupancy = Math.min(100, Math.round((compoundTrailers.length / 50) * 100));
+  const occupancy = Math.min(100, Math.round((compoundTrailers.length / COMPOUND_CAPACITY) * 100));
   if (occupancy >= settings.compoundOccupancyCriticalPercent) {
     candidates.push({
       severity: "critical",

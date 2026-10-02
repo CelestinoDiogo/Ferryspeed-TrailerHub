@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
 import { calculateCollectionAging } from "@/lib/collection-aging";
 import {
   buildActiveDeliveryStatusByTrailerId,
@@ -103,7 +104,6 @@ export class ExecutiveDashboardSchemaError extends Error {
   }
 }
 
-const COMPOUND_CAPACITY = 50;
 const MS_PER_HOUR = 3_600_000;
 
 const isMissingOperationalAlertSettingsColumnError = (error: { message?: string; code?: string } | null) => {

@@ -17,6 +17,7 @@ import {
   selectOperationalDeliveriesForDay,
   selectPlannedDeliveriesForDay,
 } from "@/lib/delivery-operational-day";
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
 import { calculateCollectionAging } from "@/lib/collection-aging";
 import { isDeliveryPendingMandatoryCollection } from "@/lib/mandatory-collections";
 import { buildPriorityQueue, type OpsBooking, type OpsTrailer } from "@/lib/operations-centre-utils";
@@ -73,8 +74,6 @@ type InstructionStatus = {
     isException: boolean;
   }>;
 };
-
-const COMPOUND_CAPACITY = 50;
 
 const formatTime = (value?: string | null) => {
   if (!value) return "--:--";

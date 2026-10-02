@@ -1,5 +1,8 @@
+import { COMPOUND_CAPACITY, COMPOUND_POSITIONS } from "@/lib/compound-capacity";
 import { getTrailerOwnershipType, type TrailerOwnershipType } from "@/lib/trailer-ownership";
 import { getPlanningFullLoadBlock, isPlannedFullLoadForCustomer } from "@/lib/vessel-planning-full-load";
+
+export { COMPOUND_POSITIONS };
 
 export type VesselOperationStatus =
   | "draft"
@@ -315,7 +318,6 @@ export const PLANNED_DESTINATION_SUGGESTIONS = [
   "Other",
 ];
 
-export const COMPOUND_POSITIONS = Array.from({ length: 50 }, (_, index) => `P${String(index + 1).padStart(2, "0")}`);
 
 export const VESSEL_OPERATION_FILTERS = ["today", "tomorrow", "upcoming", "completed", "all"] as const;
 
@@ -526,7 +528,7 @@ export const normalizeCompoundPosition = (value?: string | null) => {
   }
 
   const numericValue = Number(match[2]);
-  if (numericValue < 1 || numericValue > 50) {
+  if (numericValue < 1 || numericValue > COMPOUND_CAPACITY) {
     return null;
   }
 

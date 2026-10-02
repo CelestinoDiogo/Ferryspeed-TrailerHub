@@ -14,6 +14,7 @@ import { PrintReportLayout } from "@/components/print/print-report-layout";
 import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
 import { OperationalAlertsSection } from "@/components/dashboard/operational-alerts-section";
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
 import { COMPOUND_REFRESH_STORAGE_KEY } from "@/lib/export-allocation";
 import { supabase } from "@/lib/supabase";
 import {
@@ -186,7 +187,6 @@ const defaultOperationalAlertSummary: OperationalAlertSummary = {
   raw: null,
 };
 
-const COMPOUND_POSITIONS = 50;
 const isDev = process.env.NODE_ENV !== "production";
 const shouldLogDashboardTiming = isDev || process.env.NEXT_PUBLIC_DASHBOARD_TIMING === "1";
 
@@ -588,7 +588,7 @@ export function TrailerDashboard() {
         const activeCount = compoundInventoryTrailers.length;
         const occupancy = Math.min(
           100,
-          Math.round((activeCount / COMPOUND_POSITIONS) * 100)
+          Math.round((activeCount / COMPOUND_CAPACITY) * 100)
         );
 
         setStats({

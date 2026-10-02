@@ -6,6 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { COMPOUND_CAPACITY, COMPOUND_POSITIONS } from "@/lib/compound-capacity";
 import { logTrailerEvent, resolveAuditOperatorName } from "@/lib/trailer-audit-log";
 import { normalizeTrailerCurrentOperationalState } from "@/lib/operations/trailer-current-state";
 import { supabase } from "@/lib/supabase";
@@ -76,7 +77,7 @@ const normalizeCompoundPosition = (value?: string | null) => {
   }
 
   const numericValue = Number(match[2]);
-  if (numericValue < 1 || numericValue > 50) {
+  if (numericValue < 1 || numericValue > COMPOUND_CAPACITY) {
     return null;
   }
 
@@ -341,7 +342,7 @@ function NewArrivalPageContent() {
         if (manualPosition) {
           const normalizedManualPosition = normalizeCompoundPosition(manualPosition);
           if (!normalizedManualPosition) {
-            const message = "Please select a valid compound position from P01 to P50.";
+            const message = `Please select a valid compound position from P01 to P${String(COMPOUND_CAPACITY).padStart(2, "0")}.`;
             setPositionError(message);
             window.alert(message);
             return;
@@ -729,7 +730,7 @@ function NewArrivalPageContent() {
                   className="w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none"
                 >
                   <option value="">Use auto-assigned position</option>
-                  {Array.from({ length: 50 }, (_, index) => `P${String(index + 1).padStart(2, "0")}`).map((position) => (
+                  {COMPOUND_POSITIONS.map((position) => (
                     <option key={position} value={position}>
                       {position}
                     </option>

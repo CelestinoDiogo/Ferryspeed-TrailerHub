@@ -1,3 +1,5 @@
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
+
 const DIACRITIC_PATTERN = /[\u0300-\u036f]/g;
 
 export const normalizeVoiceText = (value: string) => {
@@ -27,7 +29,7 @@ export const normalizeCompoundPosition = (value?: string | null) => {
   }
 
   const numeric = Number(match[2]);
-  if (!Number.isFinite(numeric) || numeric < 1 || numeric > 50) {
+  if (!Number.isFinite(numeric) || numeric < 1 || numeric > COMPOUND_CAPACITY) {
     return null;
   }
 

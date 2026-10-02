@@ -39,8 +39,6 @@ export type ReturnLocalTrailerToMainListResult = {
 const TRAILER_SELECT =
   "id, trailer_number, is_local, compound_position, load_status, load_description, customer, consignee, operational_status, departure_date, departure_time";
 
-const ASSIGNABLE_POSITION = /^P(?:0[1-9]|[1-4]\d|50)$/;
-
 export const resolveReturnToMainListPosition = (value?: string | null) => {
   const trimmed = value?.trim() ?? "";
   if (!trimmed) {
@@ -48,7 +46,7 @@ export const resolveReturnToMainListPosition = (value?: string | null) => {
   }
 
   const normalized = normalizeCompoundPosition(trimmed);
-  if (!normalized || !ASSIGNABLE_POSITION.test(normalized)) {
+  if (!normalized) {
     throw new LocalTrailerReturnError(
       `Position ${trimmed.toUpperCase()} is not a valid Compound bay (P01–P${String(COMPOUND_CAPACITY).padStart(2, "0")}).`,
       "invalid_position",

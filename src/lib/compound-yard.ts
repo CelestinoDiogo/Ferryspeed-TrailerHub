@@ -1,7 +1,8 @@
 import type { Database } from "@/lib/database.types";
+import { COMPOUND_CAPACITY, COMPOUND_POSITIONS } from "@/lib/compound-capacity";
 import { syncTrailerCurrentOperationalState } from "@/lib/operations/trailer-current-state";
 
-export const COMPOUND_CAPACITY = 50;
+export { COMPOUND_CAPACITY, COMPOUND_POSITIONS };
 
 export const compoundLocationSignalTypes = ["qr", "nfc", "rfid", "ble", "indoor_positioning"] as const;
 

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/database.types";
-import { normalizeCompoundPosition } from "@/lib/compound-yard";
+import { COMPOUND_CAPACITY, normalizeCompoundPosition } from "@/lib/compound-yard";
 import {
   classifyStockCheckObservation,
   encodeStockCheckFindingNotes,
@@ -309,7 +309,7 @@ export async function recordStockCheckFinding(
 
   const actualPosition = normalizeCompoundPosition(input.actualPosition);
   if (!actualPosition) {
-    throw new StockCheckFindingError("Enter a valid compound position (P01–P50).", "INVALID_POSITION");
+    throw new StockCheckFindingError(`Enter a valid compound position (P01–P${String(COMPOUND_CAPACITY).padStart(2, "0")}).`, "INVALID_POSITION");
   }
 
   const physicalLoad = normalizeStockCheckPhysicalLoad(input.physicalLoad);

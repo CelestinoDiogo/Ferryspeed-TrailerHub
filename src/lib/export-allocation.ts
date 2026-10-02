@@ -1,3 +1,4 @@
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
 import { isActiveDeliveryBookingStatus } from "@/lib/delivery-booking-status";
 
 export type ExportAllocationStatus =
@@ -114,7 +115,7 @@ export const DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES = [
 ] as const;
 
 export const CANONICAL_COMPOUND_PRESENCE_RULE =
-  "departure_date IS NULL AND is_local IS NOT TRUE AND valid P01-P50 bay AND active export status is not delivered_empty/waiting_loading/collected_loaded AND active delivery status is not on_delivery/delivered/waiting_collection. completed/collected are historical and do not by themselves prove physical absence.";
+  "departure_date IS NULL AND is_local IS NOT TRUE AND valid P01-P80 bay AND active export status is not delivered_empty/waiting_loading/collected_loaded AND active delivery status is not on_delivery/delivered/waiting_collection. completed/collected are historical and do not by themselves prove physical absence.";
 
 export const EXPORT_ACTIVE_STATUS_QUERY_VALUES = [
   "allocated",
@@ -393,7 +394,7 @@ const normalizeCompoundPosition = (value?: string | null) => {
   }
 
   const numericValue = Number(match[2]);
-  if (numericValue < 1 || numericValue > 50) {
+  if (numericValue < 1 || numericValue > COMPOUND_CAPACITY) {
     return null;
   }
 
@@ -608,7 +609,7 @@ export function getFirstAssignableCompoundPosition(
     capacity?: number;
   },
 ): string | null {
-  const capacity = options?.capacity ?? 50;
+  const capacity = options?.capacity ?? COMPOUND_CAPACITY;
 
   for (let positionNumber = 1; positionNumber <= capacity; positionNumber += 1) {
     const positionCode = `P${String(positionNumber).padStart(2, "0")}`;

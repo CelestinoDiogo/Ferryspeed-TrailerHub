@@ -1,5 +1,6 @@
 import "server-only";
 
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
 import { calculateCollectionAging } from "@/lib/collection-aging";
 import type { Database } from "@/lib/database.types";
 import { isExportAllocationOverdue, normalizeExportAllocationRecord, type ExportAllocationRecord, buildActiveDeliveryStatusByTrailerId, buildActiveExportStatusByTrailerId, isTrailerPresentInCompoundInventory, EXPORT_ACTIVE_STATUSES, DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES } from "@/lib/export-allocation";
@@ -21,7 +22,6 @@ type InspectionPhotoRow = Database["public"]["Tables"]["vessel_inspection_photos
 
 const LIST_LIMIT_DEFAULT = 20;
 const LIST_LIMIT_MAX = 50;
-const COMPOUND_CAPACITY = 50;
 
 const normalizeText = (value?: string | null) => value?.trim().toLowerCase() ?? "";
 

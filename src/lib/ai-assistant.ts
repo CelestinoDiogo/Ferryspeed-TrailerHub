@@ -6,6 +6,7 @@ import { loadTrailerOperationalProfile, type TrailerOperationalProfile } from "@
 import { buildActiveDeliveryStatusByTrailerId, buildActiveExportStatusByTrailerId, DELIVERY_OFF_COMPOUND_STATUS_QUERY_VALUES, isTrailerEligibleForCompoundViews, isTrailerPresentInCompoundInventory, normalizeExportAllocationRecord, type ExportAllocationRecord } from "@/lib/export-allocation";
 import { getTrailerCurrentLocationLabel } from "@/lib/trailer-location";
 import { getLocalDateKey } from "@/lib/operational-readiness";
+import { COMPOUND_CAPACITY } from "@/lib/compound-capacity";
 import { isVesselOperationScheduledOnLocalDate } from "@/lib/vessel-operations";
 import type { Database } from "@/lib/database.types";
 import { aiAssistantIntentSchema, allowedExportStatuses, type AiAssistantAlert, type AiAssistantIntent, type AiAssistantLink, type AiAssistantRecord, type AiAssistantResponse, type AiAssistantSection, type AiAssistantSummaryItem, type AiAssistantUiResultType } from "@/lib/ai-assistant-types";
@@ -617,7 +618,7 @@ const fetchOperationsSummaryData = async (supabase: SupabaseClient<Database>, da
   const loadedCount = compoundInventoryTrailers.filter((item) => normalizedLoadStatus(item.load_status) === "loaded").length;
   const waitingForCompound = waitingCount ?? 0;
   const occupancyRow = parseCompoundOccupancyRow(occupancyResult.data);
-  const compoundCapacity = parseNumberLike(occupancyRow?.physical_capacity) ?? 50;
+  const compoundCapacity = parseNumberLike(occupancyRow?.physical_capacity) ?? COMPOUND_CAPACITY;
   const occupiedPositions = parseNumberLike(occupancyRow?.occupied_positions) ?? compoundInventoryTrailers.length;
   const occupancyPercentRaw = parseNumberLike(occupancyRow?.occupancy_percentage);
   const compoundOccupancy = occupancyPercentRaw === null ? Math.round((occupiedPositions / Math.max(compoundCapacity, 1)) * 100) : Math.round(occupancyPercentRaw);

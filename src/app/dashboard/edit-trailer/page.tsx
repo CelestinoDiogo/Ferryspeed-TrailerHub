@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { COMPOUND_CAPACITY, COMPOUND_POSITIONS } from "@/lib/compound-capacity";
 import { supabase } from "@/lib/supabase";
 import { normalizeTrailerCurrentOperationalState } from "@/lib/operations/trailer-current-state";
 import { logTrailerEvent, resolveAuditOperatorName } from "@/lib/trailer-audit-log";
@@ -70,7 +71,7 @@ const normalizeCompoundPosition = (value?: string | null) => {
   }
 
   const numericValue = Number(match[2]);
-  if (numericValue < 1 || numericValue > 50) {
+  if (numericValue < 1 || numericValue > COMPOUND_CAPACITY) {
     return null;
   }
 
@@ -103,7 +104,7 @@ const getCompoundPositionState = async (currentTrailerId?: string) => {
     }
   });
 
-  const firstAvailable = Array.from({ length: 50 }, (_, index) => `P${String(index + 1).padStart(2, "0")}`).find(
+  const firstAvailable = COMPOUND_POSITIONS.find(
     (position) => !occupiedPositions.has(position),
   );
 
@@ -750,7 +751,7 @@ export default function EditTrailerPage() {
               <p className="mt-2 text-sm text-slate-400">
                 {formValues.isLocal
                   ? "Local trailers do not occupy a Compound bay. Use Local Trailers Return to Main to place this trailer on the Compound."
-                  : "Use a value like P01 to P50. Occupied positions are blocked. If left empty, first available position is assigned."}
+                  : `Use a value like P01 to P${String(COMPOUND_CAPACITY).padStart(2, "0")}. Occupied positions are blocked. If left empty, first available position is assigned.}`}
               </p>
             </div>
 
