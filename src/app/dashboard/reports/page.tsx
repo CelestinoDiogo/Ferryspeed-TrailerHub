@@ -6,6 +6,7 @@ const reports = [
   { title: "Operational Summary", description: "Last 7 days arrivals, departures, deliveries, collections and outsourcing totals.", href: "/dashboard/reports/operational-summary" },
   { title: "Historical Reports", description: "Arrivals, departures, deliveries, collections and Compound history with shared filters, print and CSV.", href: "/dashboard/reports/historical" },
   { title: "Trailers Stopped >3 Days", description: "Daily ageing list of trailers physically stopped in Compound for more than 3 days.", href: "/dashboard/reports/stopped-trailers" },
+  { title: "Direct Trailers / Full Loads", description: "Trailers marked Full Load for Customer, with vessel, reception, position and delivery. Print and CSV.", href: "/dashboard/reports/direct-trailers" },
   { title: "Export Operations Report", description: "Filter export allocations by period, customers, status, priority, and haulier.", href: "/dashboard/export-operations" },
   { title: "Arrivals History", description: "Confirmed vessel receptions. Discharge time is shown separately from arrival.", href: "/dashboard/reports/historical?type=arrivals" },
   { title: "Departures History", description: "Recorded trailer departures by period and ownership.", href: "/dashboard/reports/historical?type=departures" },

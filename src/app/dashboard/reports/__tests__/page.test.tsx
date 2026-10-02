@@ -15,7 +15,8 @@ describe("Reports hub", () => {
     expect(screen.getByRole("link", { name: /Operational Summary/i })).toHaveAttribute("href", "/dashboard/reports/operational-summary");
     expect(screen.getByRole("link", { name: /Historical Reports/i })).toHaveAttribute("href", "/dashboard/reports/historical");
     expect(screen.getByRole("link", { name: /Trailers Stopped/i })).toHaveAttribute("href", "/dashboard/reports/stopped-trailers");
+    expect(screen.getByRole("link", { name: /Direct Trailers \/ Full Loads/i })).toHaveAttribute("href", "/dashboard/reports/direct-trailers");
     expect(screen.getByRole("link", { name: /Recorded Compound event history/i })).toHaveAttribute("href", "/dashboard/reports/historical?type=compound_events");
-    expect(screen.getAllByRole("link")).toHaveLength(9);
+    expect(screen.getAllByRole("link")).toHaveLength(10);
   });
 });
