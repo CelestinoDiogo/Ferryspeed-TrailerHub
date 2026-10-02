@@ -18,6 +18,7 @@ import {
   type VesselReceptionDestination,
   type VesselReceptionLoadStatus,
 } from "@/lib/vessel-operations";
+import { BULK_RECEPTION_FULL_LOAD_REASON, isPlannedFullLoadForCustomer } from "@/lib/vessel-planning-full-load";
 import type { Database } from "@/lib/database.types";
 
 type ActiveTrailerRow = Pick<
@@ -496,6 +497,15 @@ export async function confirmVesselTrailersReceptionSequentially(input: {
   const failed: Array<{ trailerId: string; trailerNumber: string | null; message: string }> = [];
 
   for (const trailer of input.trailers) {
+    if (isPlannedFullLoadForCustomer(trailer)) {
+      failed.push({
+        trailerId: trailer.id,
+        trailerNumber: trailer.trailer_number ?? null,
+        message: BULK_RECEPTION_FULL_LOAD_REASON,
+      });
+      continue;
+    }
+
     try {
       const result = await confirmVesselTrailerReception({
         vesselOperationTrailerId: trailer.id,

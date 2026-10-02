@@ -1,4 +1,5 @@
 import { getTrailerOwnershipType, type TrailerOwnershipType } from "@/lib/trailer-ownership";
+import { getPlanningFullLoadBlock, isPlannedFullLoadForCustomer } from "@/lib/vessel-planning-full-load";
 
 export type VesselOperationStatus =
   | "draft"
@@ -107,6 +108,7 @@ export type TrailerPlanningIssue = {
     | "trailer_number"
     | "ownership_type"
     | "customer_or_owner"
+    | "full_load_for_customer"
     | "priority_level"
     | "planned_destination"
     | "temperature_category"
@@ -822,6 +824,11 @@ export const canConfirmVesselTrailerReception = (
   return operation?.status !== "cancelled";
 };
 
+export const canBulkConfirmVesselTrailerReception = (
+  trailer: Pick<VesselOperationTrailerRecord, "arrival_status" | "arrival_record_id" | "status" | "inspection_completed_at" | "full_load_for_customer">,
+  operation?: Pick<VesselOperationRecord, "status"> | null,
+) => canConfirmVesselTrailerReception(trailer, operation) && !isPlannedFullLoadForCustomer(trailer);
+
 export const canStartVesselTrailerInspection = (trailer: VesselOperationalQueueInput) => {
   if (isVesselTrailerInspectionComplete(trailer)) {
     return false;
@@ -1185,9 +1192,14 @@ export const validateTrailerPlanning = (
     | "expected_rear_temperature"
     | "ownership_type"
     | "external_company"
+    | "trailer_source"
+    | "full_load_for_customer"
     | "status"
     | "arrival_status"
-  >,
+  > & {
+    persisted_full_load_for_customer?: boolean;
+    persisted_trailer_source?: string | null;
+  },
 ): TrailerPlanningValidation => {
   const trailerNumber = normalizeTrailerNumber(trailer.trailer_number);
   const issues: TrailerPlanningIssue[] = [];
@@ -1253,6 +1265,20 @@ export const validateTrailerPlanning = (
     });
   }
 
+  const fullLoadBlock = getPlanningFullLoadBlock({
+    full_load_for_customer: trailer.full_load_for_customer === true,
+    customer: trailer.customer ?? "",
+    trailer_source: trailer.trailer_source ?? "",
+    persistedFullLoad: trailer.persisted_full_load_for_customer,
+    persistedTrailerSource: trailer.persisted_trailer_source,
+  });
+  if (fullLoadBlock) {
+    issues.push({
+      field: "full_load_for_customer",
+      message: fullLoadBlock,
+    });
+  }
+
   return {
     trailerId: trailer.id,
     trailerNumber: trailerNumber || "(missing trailer number)",
@@ -1274,6 +1300,8 @@ export const getPlanningReadiness = (
       | "expected_rear_temperature"
       | "ownership_type"
       | "external_company"
+      | "trailer_source"
+      | "full_load_for_customer"
       | "status"
       | "arrival_status"
     >
@@ -1281,7 +1309,11 @@ export const getPlanningReadiness = (
 ): PlanningReadiness => {
   const incompleteTrailers = trailers
     .filter((item) => item.status !== "cancelled" && item.arrival_status !== "cancelled" && item.status !== "no_show" && item.arrival_status !== "no_show")
-    .map((item) => validateTrailerPlanning(item))
+    .map((item) => validateTrailerPlanning({
+      ...item,
+      persisted_full_load_for_customer: item.full_load_for_customer === true,
+      persisted_trailer_source: item.trailer_source ?? null,
+    }))
     .filter((item) => item.issues.length > 0);
 
   return {
@@ -1308,6 +1340,8 @@ export const getCompletionReadiness = (
       | "planned_destination"
       | "ownership_type"
       | "external_company"
+      | "trailer_source"
+      | "full_load_for_customer"
     >
   >,
 ): CompletionReadiness => {
@@ -1339,7 +1373,11 @@ export const getCompletionReadiness = (
     }
 
     if (trailer.added_after_confirmation) {
-      const planning = validateTrailerPlanning(trailer);
+      const planning = validateTrailerPlanning({
+        ...trailer,
+        persisted_full_load_for_customer: trailer.full_load_for_customer === true,
+        persisted_trailer_source: trailer.trailer_source ?? null,
+      });
       if (planning.issues.length > 0) {
         blockers.push({
           trailerId: trailer.id,

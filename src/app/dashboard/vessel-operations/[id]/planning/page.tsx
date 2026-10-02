@@ -28,7 +28,16 @@ import {
   type VesselTrailerStatus,
 } from "@/lib/vessel-operations";
 import type { TrailerOwnershipType } from "@/lib/trailer-ownership";
+import {
+  getPlanningFullLoadBlock,
+  isPlanningFullLoadLocked,
+  PLANNING_FULL_LOAD_LOCAL_BLOCK,
+  PLANNING_FULL_LOAD_LOCKED,
+  planningFullLoadColumnWrite,
+  readPlanningFullLoad,
+} from "@/lib/vessel-planning-full-load";
 import { getSessionToken } from "@/lib/voice/session";
+import { PlanningFullLoadControl } from "../components/planning-full-load-control";
 
 type FleetTrailer = {
   id: string;
@@ -52,6 +61,10 @@ type DraftTrailer = {
   external_company: string;
   customer: string;
   booking_reference: string;
+  full_load_for_customer: boolean;
+  persisted_full_load_for_customer: boolean;
+  persisted_trailer_source: "company" | "outsourced" | "unknown" | "local";
+  arrival_record_id: string | null;
   load_description: string;
   expected_front_temperature: string;
   expected_rear_temperature: string;
@@ -73,6 +86,10 @@ const emptyDraft = (): DraftTrailer => ({
   external_company: "",
   customer: "",
   booking_reference: "",
+  full_load_for_customer: false,
+  persisted_full_load_for_customer: false,
+  persisted_trailer_source: "unknown",
+  arrival_record_id: null,
   load_description: "",
   expected_front_temperature: "",
   expected_rear_temperature: "",
@@ -175,7 +192,7 @@ function VesselPlanningPageContent() {
             .single(),
           supabase
             .from("vessel_operation_trailers")
-            .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, load_status, load_description, temperature_required, expected_front_temperature, expected_rear_temperature, expected_temperature_unit, priority_level, priority_reason, planned_destination, planning_notes, ownership_type, trailer_source, external_company, manifest_change_reason, status, arrived_at, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
+            .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, full_load_for_customer, load_status, load_description, temperature_required, expected_front_temperature, expected_rear_temperature, expected_temperature_unit, priority_level, priority_reason, planned_destination, planning_notes, ownership_type, trailer_source, external_company, manifest_change_reason, status, arrived_at, arrival_record_id, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
             .eq("vessel_operation_id", operationId)
             .order("created_at", { ascending: true }),
           supabase
@@ -203,6 +220,12 @@ function VesselPlanningPageContent() {
           external_company: row.external_company ?? "",
           customer: row.customer ?? "",
           booking_reference: row.booking_reference ?? "",
+          full_load_for_customer: readPlanningFullLoad(row),
+          persisted_full_load_for_customer: readPlanningFullLoad(row),
+          persisted_trailer_source: (row.trailer_source === "company" || row.trailer_source === "outsourced" || row.trailer_source === "local"
+            ? row.trailer_source
+            : "unknown") as DraftTrailer["trailer_source"],
+          arrival_record_id: row.arrival_record_id ?? null,
           load_description: row.load_description ?? "",
           expected_front_temperature:
             typeof row.expected_front_temperature === "number"
@@ -256,6 +279,8 @@ function VesselPlanningPageContent() {
     | "id"
     | "trailer_number"
     | "customer"
+    | "full_load_for_customer"
+    | "trailer_source"
     | "priority_level"
     | "planned_destination"
     | "temperature_required"
@@ -265,7 +290,10 @@ function VesselPlanningPageContent() {
     | "external_company"
     | "status"
     | "arrival_status"
-  > => {
+  > & {
+    persisted_full_load_for_customer: boolean;
+    persisted_trailer_source: DraftTrailer["trailer_source"];
+  } => {
     const front = parseOptionalTemperatureInput(trailer.expected_front_temperature);
     const rear = parseOptionalTemperatureInput(trailer.expected_rear_temperature);
 
@@ -273,6 +301,10 @@ function VesselPlanningPageContent() {
       id: trailer.clientId,
       trailer_number: trailer.trailer_number,
       customer: trailer.customer,
+      full_load_for_customer: trailer.full_load_for_customer,
+      trailer_source: trailer.trailer_source,
+      persisted_full_load_for_customer: trailer.persisted_full_load_for_customer,
+      persisted_trailer_source: trailer.persisted_trailer_source,
       priority_level: trailer.priority_level,
       planned_destination: trailer.planned_destination,
       temperature_required: front.value !== null ? String(front.value) : null,
@@ -408,6 +440,18 @@ function VesselPlanningPageContent() {
 
     if (canonicalOwnership.ownershipType === "unknown") {
       setError("Select trailer ownership.");
+      return;
+    }
+
+    const fullLoadBlock = getPlanningFullLoadBlock({
+      full_load_for_customer: newDraft.full_load_for_customer,
+      customer: newDraft.customer,
+      trailer_source: canonicalOwnership.trailerSource,
+      persistedFullLoad: newDraft.persisted_full_load_for_customer,
+      persistedTrailerSource: newDraft.persisted_trailer_source,
+    });
+    if (fullLoadBlock) {
+      setError(fullLoadBlock);
       return;
     }
 
@@ -561,6 +605,18 @@ function VesselPlanningPageContent() {
         return false;
       }
 
+      const fullLoadBlock = getPlanningFullLoadBlock({
+        full_load_for_customer: trailer.full_load_for_customer,
+        customer: trailer.customer,
+        trailer_source: trailer.trailer_source,
+        persistedFullLoad: trailer.persisted_full_load_for_customer,
+        persistedTrailerSource: trailer.persisted_trailer_source,
+      });
+      if (fullLoadBlock) {
+        setError(`${normalized}: ${fullLoadBlock}`);
+        return false;
+      }
+
       if (trailer.ownership_type === "unknown") {
         setError(`${normalized}: select trailer ownership.`);
         return false;
@@ -609,6 +665,7 @@ function VesselPlanningPageContent() {
           external_company: canonicalOwnership.externalCompany || null,
           customer: trailer.customer.trim() || null,
           booking_reference: trailer.booking_reference.trim() || null,
+          full_load_for_customer: trailer.full_load_for_customer === true,
           load_description: trailer.load_description.trim() || null,
           expected_front_temperature: parsedFront.value,
           expected_rear_temperature: parsedRear.value,
@@ -646,6 +703,10 @@ function VesselPlanningPageContent() {
           external_company: canonicalOwnership.externalCompany || null,
           customer: trailer.customer.trim() || null,
           booking_reference: trailer.booking_reference.trim() || null,
+          ...planningFullLoadColumnWrite({
+            fullLoadForCustomer: trailer.full_load_for_customer,
+            arrivalRecordId: trailer.arrival_record_id,
+          }),
           load_description: trailer.load_description.trim() || null,
           expected_front_temperature: parsedFront.value,
           expected_rear_temperature: parsedRear.value,
@@ -715,7 +776,7 @@ function VesselPlanningPageContent() {
       router.refresh();
       const { data: reloadedTrailers } = await supabase
         .from("vessel_operation_trailers")
-        .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, load_status, load_description, temperature_required, expected_front_temperature, expected_rear_temperature, expected_temperature_unit, priority_level, priority_reason, planned_destination, planning_notes, ownership_type, trailer_source, external_company, manifest_change_reason, status, arrived_at, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
+        .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, full_load_for_customer, load_status, load_description, temperature_required, expected_front_temperature, expected_rear_temperature, expected_temperature_unit, priority_level, priority_reason, planned_destination, planning_notes, ownership_type, trailer_source, external_company, manifest_change_reason, status, arrived_at, arrival_record_id, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
         .eq("vessel_operation_id", operation.id)
         .order("created_at", { ascending: true });
 
@@ -732,6 +793,12 @@ function VesselPlanningPageContent() {
         external_company: row.external_company ?? "",
         customer: row.customer ?? "",
         booking_reference: row.booking_reference ?? "",
+        full_load_for_customer: readPlanningFullLoad(row),
+        persisted_full_load_for_customer: readPlanningFullLoad(row),
+        persisted_trailer_source: (row.trailer_source === "company" || row.trailer_source === "outsourced" || row.trailer_source === "local"
+          ? row.trailer_source
+          : "unknown") as DraftTrailer["trailer_source"],
+        arrival_record_id: row.arrival_record_id ?? null,
         load_description: row.load_description ?? "",
         expected_front_temperature:
           typeof row.expected_front_temperature === "number"
@@ -939,8 +1006,8 @@ function VesselPlanningPageContent() {
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-slate-200">Customer</label>
-                  <input value={newDraft.customer} onChange={(event) => updateNewDraft("customer", event.target.value)} className="w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" disabled={!isEditable} />
+                  <label className="mb-2 block text-sm font-medium text-slate-200">Customer{newDraft.full_load_for_customer ? " (required)" : ""}</label>
+                  <input value={newDraft.customer} onChange={(event) => updateNewDraft("customer", event.target.value)} className="w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none" disabled={!isEditable} aria-required={newDraft.full_load_for_customer} />
                 </div>
 
                 <div>
@@ -1031,6 +1098,18 @@ function VesselPlanningPageContent() {
                     disabled={!isEditable}
                   />
                 </div>
+
+                <PlanningFullLoadControl
+                  className="md:col-span-2"
+                  checked={newDraft.full_load_for_customer}
+                  disabled={!isEditable || (isLocalSource(newDraft.trailer_source) && !newDraft.full_load_for_customer)}
+                  reason={
+                    isLocalSource(newDraft.trailer_source)
+                      ? PLANNING_FULL_LOAD_LOCAL_BLOCK
+                      : null
+                  }
+                  onChange={(checked) => updateNewDraft("full_load_for_customer", checked)}
+                />
               </div>
 
               <div className="mt-4 flex flex-wrap gap-2">
@@ -1263,6 +1342,26 @@ function VesselPlanningPageContent() {
                     </div>
 
                     <div className="grid flex-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                      <PlanningFullLoadControl
+                        className="md:col-span-2 xl:col-span-3"
+                        checked={trailer.full_load_for_customer}
+                        disabled={!isEditable || isPlanningFullLoadLocked(trailer.arrival_record_id) || (isLocalSource(trailer.trailer_source) && !trailer.full_load_for_customer)}
+                        reason={
+                          isPlanningFullLoadLocked(trailer.arrival_record_id)
+                            ? PLANNING_FULL_LOAD_LOCKED
+                            : getPlanningFullLoadBlock({
+                                full_load_for_customer: trailer.full_load_for_customer,
+                                customer: trailer.customer,
+                                trailer_source: trailer.trailer_source,
+                                persistedFullLoad: trailer.persisted_full_load_for_customer,
+                                persistedTrailerSource: trailer.persisted_trailer_source,
+                              })
+                              ?? (isLocalSource(trailer.trailer_source) && !trailer.full_load_for_customer
+                                ? PLANNING_FULL_LOAD_LOCAL_BLOCK
+                                : null)
+                        }
+                        onChange={(checked) => updateDraft("full_load_for_customer", checked, trailer.clientId)}
+                      />
                       <input value={trailer.trailer_number} onChange={(event) => updateDraft("trailer_number", event.target.value, trailer.clientId)} className="rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none" disabled={!isEditable} placeholder="Trailer Number" />
                       <select value={trailer.ownership_type} onChange={(event) => applyOwnershipForTrailer(trailer.clientId, event.target.value as TrailerOwnershipType)} className="rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none" disabled={!isEditable || isLocalSource(trailer.trailer_source)}>
                         <option value="company">Company Trailer</option>
@@ -1276,7 +1375,7 @@ function VesselPlanningPageContent() {
                         <option value="local">Source: Local Trailer</option>
                       </select>
                       <input value={trailer.external_company} onChange={(event) => updateDraft("external_company", event.target.value, trailer.clientId)} className="rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none" disabled={!isEditable || trailer.ownership_type !== "outsourcing" || isLocalSource(trailer.trailer_source)} placeholder="External Company" hidden={trailer.ownership_type !== "outsourcing" || isLocalSource(trailer.trailer_source)} />
-                      <input value={trailer.customer} onChange={(event) => updateDraft("customer", event.target.value, trailer.clientId)} className="rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none" disabled={!isEditable} placeholder="Customer" />
+                      <input value={trailer.customer} onChange={(event) => updateDraft("customer", event.target.value, trailer.clientId)} className="rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none" disabled={!isEditable} placeholder={trailer.full_load_for_customer ? "Customer (required)" : "Customer"} aria-required={trailer.full_load_for_customer} />
                       <input value={trailer.booking_reference} onChange={(event) => updateDraft("booking_reference", event.target.value, trailer.clientId)} className="rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none" disabled={!isEditable} placeholder="Booking Reference" />
                       <input value={trailer.load_description} onChange={(event) => updateDraft("load_description", event.target.value, trailer.clientId)} className="rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none" disabled={!isEditable} placeholder="Load Description" />
                       <input value={trailer.expected_front_temperature} onChange={(event) => updateDraft("expected_front_temperature", event.target.value, trailer.clientId)} className="rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none" disabled={!isEditable} placeholder="Expected Front Temp" />

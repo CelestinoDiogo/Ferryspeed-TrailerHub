@@ -29,6 +29,7 @@ import {
   VESSEL_DISCHARGE_NOTES_HELPER,
 } from "@/lib/vessel-operational-notes";
 import {
+  canBulkConfirmVesselTrailerReception,
   canConfirmVesselTrailerReception,
   canStartVesselTrailerInspection,
   formatVesselDateTime,
@@ -49,6 +50,7 @@ import {
   type VesselOperationRecord,
   type VesselOperationTrailerRecord,
 } from "@/lib/vessel-operations";
+import { BULK_RECEPTION_FULL_LOAD_REASON, isPlannedFullLoadForCustomer } from "@/lib/vessel-planning-full-load";
 
 type StatusFilter = "all" | "expected" | "arrived" | "inspection_pending" | "inspected" | "received" | "cancelled";
 type DateFilter = "all" | "today" | "tomorrow" | "custom";
@@ -317,11 +319,11 @@ function VesselArrivalsPageContent() {
   }, [customDate, dateFilter, operation?.expected_arrival_at, priorityFilter, searchText, statusFilter, trailers]);
 
   const eligibleReceptionTrailers = useMemo(
-    () => trailers.filter((trailer) => canConfirmVesselTrailerReception(trailer, operation)),
+    () => trailers.filter((trailer) => canBulkConfirmVesselTrailerReception(trailer, operation)),
     [operation, trailers],
   );
   const visibleEligibleReceptionTrailers = useMemo(
-    () => visibleTrailers.filter((trailer) => canConfirmVesselTrailerReception(trailer, operation)),
+    () => visibleTrailers.filter((trailer) => canBulkConfirmVesselTrailerReception(trailer, operation)),
     [operation, visibleTrailers],
   );
   const selectedReceptionTrailers = useMemo(
@@ -330,7 +332,7 @@ function VesselArrivalsPageContent() {
   );
 
   const toggleReceptionSelection = useCallback((trailer: VesselOperationTrailerRecord) => {
-    if (!canConfirmVesselTrailerReception(trailer, operation)) {
+    if (!canBulkConfirmVesselTrailerReception(trailer, operation)) {
       return;
     }
 
@@ -830,6 +832,8 @@ function VesselArrivalsPageContent() {
               const canMarkArrived = (operation.list_status ?? "draft") === "confirmed" && queueStage === "pending_discharge";
               const canUndo = queueStage === "reception_pending";
               const canConfirmReception = canConfirmVesselTrailerReception(trailer, operation);
+              const canBulkSelect = canBulkConfirmVesselTrailerReception(trailer, operation);
+              const plannedFullLoadNeedsIndividualReception = canConfirmReception && isPlannedFullLoadForCustomer(trailer);
               const canStartInspection = canStartVesselTrailerInspection(trailer);
               const canViewInspection = isVesselTrailerInspectionComplete(trailer);
               const inspectionHref = `/dashboard/vessel-operations/${operation.id}/boat-check/${trailer.id}?returnTo=${encodeURIComponent(returnTo)}`;
@@ -839,7 +843,7 @@ function VesselArrivalsPageContent() {
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        {canConfirmReception ? (
+                        {canBulkSelect ? (
                           <label className="inline-flex min-h-11 items-center gap-2 rounded-2xl border border-white/10 bg-slate-950/70 px-3 py-2 text-sm text-slate-100">
                             <input
                               type="checkbox"
@@ -848,6 +852,9 @@ function VesselArrivalsPageContent() {
                             />
                             Select
                           </label>
+                        ) : null}
+                        {plannedFullLoadNeedsIndividualReception ? (
+                          <p className="text-sm text-amber-100">{BULK_RECEPTION_FULL_LOAD_REASON}</p>
                         ) : null}
                         <h2 className="text-2xl font-bold text-white">
                           {trailer.trailer_id ? (

@@ -71,19 +71,21 @@ describe("bulk vessel reception contracts", () => {
     expect(arrivalsPage).toContain("return;");
   });
 
-  it("does not let full_load_for_customer change Bulk Confirm Reception", () => {
+  it("keeps normal bulk reception and refuses planned Full Load trailers", () => {
     const bulkStart = receptionHook.indexOf("export async function confirmVesselTrailersReceptionSequentially");
     const bulkEnd = receptionHook.indexOf("export function useVesselReception");
     const bulk = receptionHook.slice(bulkStart, bulkEnd);
     expect(bulkStart).toBeGreaterThan(0);
     expect(bulk).toContain("await confirmVesselTrailerReception");
-    expect(bulk).not.toContain("full_load_for_customer");
-    expect(bulk).not.toContain("fullLoadForCustomer");
+    expect(bulk).toContain("isPlannedFullLoadForCustomer(trailer)");
+    expect(bulk).toContain("BULK_RECEPTION_FULL_LOAD_REASON");
     expect(bulk).not.toContain("confirmVesselTrailerFullLoadForCustomer");
     expect(bulk).not.toContain("confirm_vessel_trailer_full_load_for_customer");
     expect(bulkModal).not.toContain("full_load_for_customer");
     expect(bulkModal).not.toContain("Full Load for Customer");
+    expect(arrivalsPage).toContain("canBulkConfirmVesselTrailerReception");
     expect(arrivalsPage).toContain("confirmVesselTrailersReceptionSequentially");
+    expect(arrivalsPage).toContain("onConfirmReception={() => void reception.openReception(trailer)}");
     expect(arrivalsPage).not.toContain("confirmVesselTrailerFullLoadForCustomer");
   });
 
