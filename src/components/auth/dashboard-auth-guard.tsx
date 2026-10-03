@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
+import { InactivitySessionMonitor } from "@/components/auth/inactivity-session-monitor";
 import { resolveRoleHomePath } from "@/lib/auth/app-entry-path";
+import { INACTIVITY_LOGOUT_FLAG } from "@/lib/auth/inactivity-session";
 import { canAccessModule } from "@/lib/auth/permissions";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
 import { isStandaloneDisplay } from "@/lib/pwa/install-state";
@@ -76,6 +78,12 @@ export function DashboardAuthGuard({ children }: DashboardAuthGuardProps) {
     }
 
     hasRedirectedRef.current = true;
+    if (typeof window !== "undefined" && window.sessionStorage.getItem(INACTIVITY_LOGOUT_FLAG) === "1") {
+      window.sessionStorage.removeItem(INACTIVITY_LOGOUT_FLAG);
+      routerRef.current.replace("/login?reason=inactivity");
+      return;
+    }
+
     const currentPath = pathnameRef.current;
     if (isDev) {
       console.info("[auth] redirecting to login", { pathname: currentPath });
@@ -312,5 +320,5 @@ export function DashboardAuthGuard({ children }: DashboardAuthGuardProps) {
     );
   }
 
-  return <>{children}</>;
+  return <InactivitySessionMonitor>{children}</InactivitySessionMonitor>;
 }

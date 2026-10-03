@@ -26,6 +26,9 @@ function LoginContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCheckingSession, setIsCheckingSession] = useState(true);
   const returnTo = useMemo(() => searchParams.get("returnTo"), [searchParams]);
+  const inactivityMessage = searchParams.get("reason") === "inactivity"
+    ? "Your session expired due to inactivity."
+    : null;
 
   const standalone = useMemo(
     () =>
@@ -194,6 +197,12 @@ function LoginContent() {
         <p className="mt-3 text-sm text-slate-600">
           Sign in with your Ferryspeed account to continue to the operational dashboard.
         </p>
+
+        {inactivityMessage ? (
+          <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            {inactivityMessage}
+          </div>
+        ) : null}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>

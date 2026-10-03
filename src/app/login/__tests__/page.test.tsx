@@ -56,6 +56,7 @@ describe("LoginPage role-aware entry", () => {
     vi.clearAllMocks();
     authListeners.length = 0;
     searchParams.delete("returnTo");
+    searchParams.delete("reason");
     window.sessionStorage.clear();
     window.history.replaceState({}, "", "/login");
     Object.defineProperty(window, "matchMedia", {
@@ -179,5 +180,15 @@ describe("LoginPage role-aware entry", () => {
     });
     expect(replaceMock).not.toHaveBeenCalledWith("/dashboard");
     expect(replaceMock).not.toHaveBeenCalledWith("/dashboard/driver");
+  });
+
+  it("shows the inactivity expiry message without starting a session timer", async () => {
+    searchParams.set("reason", "inactivity");
+
+    render(<LoginPage />);
+
+    expect(await screen.findByText("Your session expired due to inactivity.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign In" })).toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
   });
 });

@@ -75,6 +75,8 @@ describe("DashboardAuthGuard", () => {
     vi.clearAllMocks();
     authListeners.length = 0;
     pathnameState.value = "/dashboard/driver";
+    window.localStorage.clear();
+    window.sessionStorage.clear();
 
     useCurrentUserMock.mockReturnValue({
       userId: "driver-user",
@@ -166,9 +168,59 @@ describe("DashboardAuthGuard", () => {
 
     await waitFor(() => {
       expect(signOutMock).toHaveBeenCalledTimes(1);
+      expect(signOutMock).toHaveBeenCalledWith();
       expect(replaceMock).toHaveBeenCalledWith("/login");
       expect(refreshMock).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("keeps Master Mobile content available through the shared inactivity guard", async () => {
+    pathnameState.value = "/dashboard/mobile";
+    useCurrentUserMock.mockReturnValue({
+      userId: "ops-user",
+      roleKey: "supervisor",
+      loadError: null,
+      isLoading: false,
+      isActive: true,
+    });
+
+    render(
+      <DashboardAuthGuard>
+        <div>Master Mobile Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    expect(await screen.findByText("Master Mobile Content")).toBeInTheDocument();
+    expect(signOutMock).not.toHaveBeenCalled();
+  });
+
+  it("redirects an inactivity sign-out to the inactivity login reason", async () => {
+    pathnameState.value = "/dashboard";
+    useCurrentUserMock.mockReturnValue({
+      userId: "ops-user",
+      roleKey: "administrator",
+      loadError: null,
+      isLoading: false,
+      isActive: true,
+    });
+    window.sessionStorage.setItem("trailerhub.auth.inactivity-logout", "1");
+
+    render(
+      <DashboardAuthGuard>
+        <div>Dashboard Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    await screen.findByText("Dashboard Content");
+
+    await act(async () => {
+      emitAuthEvent("SIGNED_OUT", null);
+    });
+
+    await waitFor(() => {
+      expect(replaceMock).toHaveBeenCalledWith("/login?reason=inactivity");
+    });
+    expect(replaceMock).not.toHaveBeenCalledWith("/login?returnTo=%2Fdashboard");
   });
 
   it("does not redirect when getSession and INITIAL_SESSION both have a valid session", async () => {
