@@ -167,17 +167,37 @@ describe("InactivitySessionMonitor", () => {
     expect(Number(window.localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY))).toBeGreaterThan(stale);
   });
 
-  it("logs out at 10 minutes with a local sign-out and inactivity redirect", async () => {
+  it("starts local sign-out at 10 minutes without navigating itself", async () => {
     window.localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(Date.now() - INACTIVITY_LOGOUT_MS));
     renderMonitor();
 
+    expect(await screen.findByText("Operational content")).toBeInTheDocument();
     await waitFor(() => {
       expect(signOutMock).toHaveBeenCalledWith({ scope: "local" });
     });
-    expect(replaceMock).toHaveBeenCalledWith("/login?reason=inactivity");
-    expect(refreshMock).toHaveBeenCalled();
+    expect(window.sessionStorage.getItem("trailerhub.auth.inactivity-logout")).toBe("1");
     expect(window.localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY)).toBeNull();
-    expect(screen.queryByText("Operational content")).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+
+  it("uses a hard navigation when signOut throws before SIGNED_OUT", async () => {
+    const assign = vi.fn();
+    const locationSpy = vi.spyOn(window, "location", "get").mockReturnValue({
+      ...window.location,
+      assign,
+    } as Location);
+    signOutMock.mockRejectedValue(new Error("network down"));
+    window.localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(Date.now() - INACTIVITY_LOGOUT_MS));
+    renderMonitor();
+
+    expect(await screen.findByText("Operational content")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith("/login?reason=inactivity");
+    });
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(refreshMock).not.toHaveBeenCalled();
+    locationSpy.mockRestore();
   });
 
   it("expires a visible session when Date.now jumps forward", async () => {
@@ -201,8 +221,9 @@ describe("InactivitySessionMonitor", () => {
     });
 
     expect(signOutMock).toHaveBeenCalledWith({ scope: "local" });
-    expect(replaceMock).toHaveBeenCalledWith("/login?reason=inactivity");
-    expect(screen.queryByText("Operational content")).not.toBeInTheDocument();
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(screen.getByText("Operational content")).toBeInTheDocument();
   });
 
   it("rechecks visibility, pageshow, and focus without resetting the timestamp", async () => {

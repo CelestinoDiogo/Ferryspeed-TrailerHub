@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import {
   INACTIVITY_LOGOUT_FLAG,
   LAST_ACTIVITY_STORAGE_KEY,
@@ -19,9 +18,6 @@ type InactivitySessionMonitorProps = {
 };
 
 export function InactivitySessionMonitor({ children }: InactivitySessionMonitorProps) {
-  const router = useRouter();
-  const routerRef = useRef(router);
-  routerRef.current = router;
   const expiringRef = useRef(false);
   const [phase, setPhase] = useState<InactivityPhase | "pending">("pending");
 
@@ -32,19 +28,15 @@ export function InactivitySessionMonitor({ children }: InactivitySessionMonitorP
       }
 
       expiringRef.current = true;
-      setPhase("expired");
+      setPhase((current) => (current === "pending" ? "active" : current));
       window.sessionStorage.setItem(INACTIVITY_LOGOUT_FLAG, "1");
       window.localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
 
       try {
         await supabase.auth.signOut({ scope: "local" });
       } catch {
-        // signOut still removes the local session for ordinary failures.
-        // Leave the authenticated screen either way.
+        window.location.assign("/login?reason=inactivity");
       }
-
-      routerRef.current.replace("/login?reason=inactivity");
-      routerRef.current.refresh();
     };
 
     const evaluate = (allowInitialize: boolean) => {
@@ -133,7 +125,7 @@ export function InactivitySessionMonitor({ children }: InactivitySessionMonitorP
     setPhase("active");
   };
 
-  if (phase === "pending" || phase === "expired") {
+  if (phase === "pending") {
     return null;
   }
 

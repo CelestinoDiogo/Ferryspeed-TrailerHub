@@ -223,6 +223,49 @@ describe("DashboardAuthGuard", () => {
     expect(replaceMock).not.toHaveBeenCalledWith("/login?returnTo=%2Fdashboard");
   });
 
+  it("lets the guard own the redirect when signOut emits SIGNED_OUT before it resolves", async () => {
+    pathnameState.value = "/dashboard";
+    useCurrentUserMock.mockReturnValue({
+      userId: "ops-user",
+      roleKey: "administrator",
+      loadError: null,
+      isLoading: false,
+      isActive: true,
+    });
+    window.localStorage.setItem("trailerhub.auth.last-activity.v1", String(Date.now() - 10 * 60 * 1000));
+
+    let resolveSignOut: ((value: { error: null }) => void) | undefined;
+    signOutMock.mockImplementation(() => new Promise((resolve) => {
+      emitAuthEvent("SIGNED_OUT", null);
+      resolveSignOut = resolve;
+    }));
+
+    render(
+      <DashboardAuthGuard>
+        <div>Dashboard Content</div>
+      </DashboardAuthGuard>,
+    );
+
+    expect(await screen.findByText("Dashboard Content")).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(signOutMock).toHaveBeenCalledTimes(1);
+      expect(signOutMock).toHaveBeenCalledWith({ scope: "local" });
+      expect(replaceMock).toHaveBeenCalledTimes(1);
+      expect(replaceMock).toHaveBeenCalledWith("/login?reason=inactivity");
+    });
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem("trailerhub.auth.inactivity-logout")).toBeNull();
+
+    await act(async () => {
+      resolveSignOut?.({ error: null });
+    });
+
+    expect(replaceMock).toHaveBeenCalledTimes(1);
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(screen.getByText("Dashboard Content")).toBeInTheDocument();
+  });
+
   it("does not redirect when getSession and INITIAL_SESSION both have a valid session", async () => {
     renderGuard();
 
