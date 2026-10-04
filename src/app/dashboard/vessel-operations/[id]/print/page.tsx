@@ -394,7 +394,7 @@ export default function VesselOperationPrintPage() {
                 <h2 className="text-lg font-semibold text-slate-950">Inspection Photos</h2>
                 <div className="mt-4 space-y-5">
                   {boatReportTrailers.filter((trailer) => trailer.photos.some((photo) => photo.url)).map((trailer) => (
-                    <div key={trailer.id} className="detail-print-card rounded-3xl border border-slate-200 bg-slate-50 p-4">
+                    <div key={trailer.id} className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
                       <p className="text-base font-semibold text-slate-950">{trailer.trailerNumber}</p>
                       <div className="print-photo-grid mt-3 grid gap-3 sm:grid-cols-2">
                         {trailer.photos.filter((photo) => photo.url).map((photo) => (

@@ -60,15 +60,22 @@ export function VesselPrintStyles() {
           page-break-inside: avoid !important;
         }
 
-        .vessel-print-report .print-photo-frame {
-          max-height: 95mm !important;
-          min-height: 60mm !important;
+        #print-report-root.vessel-print-report .print-photo-frame {
+          aspect-ratio: auto;
+          height: auto;
+          min-height: 0;
+          max-height: none;
         }
 
-        .vessel-print-report .print-photo-frame img {
-          object-fit: contain !important;
-          max-height: 95mm !important;
-          width: 100% !important;
+        #print-report-root.vessel-print-report .print-photo-frame img {
+          position: static;
+          inset: auto;
+          display: block;
+          width: 100%;
+          height: 60mm !important;
+          max-height: 60mm;
+          object-fit: contain;
+          object-position: center;
         }
 
         .vessel-print-report h2,
