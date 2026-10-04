@@ -10,6 +10,7 @@ const items = [
   { label: "Roles", href: "/dashboard/settings/roles" },
   { label: "Permissions", href: "/dashboard/settings/permissions" },
   { label: "Automation", href: "/dashboard/settings/automation" },
+  { label: "Automatic Reports", href: "/dashboard/settings/automatic-reports" },
 ] as const;
 
 export function SettingsNav() {
@@ -23,6 +24,10 @@ export function SettingsNav() {
 
     if (item.href === "/dashboard/settings/users") {
       return canPerformAction(roleKey, "user_management", "view");
+    }
+
+    if (item.href === "/dashboard/settings/automatic-reports") {
+      return canPerformAction(roleKey, "settings", "manage_settings");
     }
 
     return canAccessModule(roleKey, "settings");

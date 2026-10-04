@@ -22,6 +22,12 @@ Set these additional private server-side variables for automation scheduler exec
 - `SUPABASE_SERVICE_ROLE_KEY`
 - `AUTOMATION_SCHEDULER_TOKEN`
 
+Set these private server-side variables for the Daily Operations Report. Automatic sending stays off unless `DAILY_OPS_REPORT_ENABLED` is exactly `true`. The timezone is the constant `Europe/Guernsey`. Do not prefix these with `NEXT_PUBLIC_`.
+
+- `DAILY_OPS_REPORT_ENABLED` (`false` until test/UAT succeeds)
+- `DAILY_OPS_REPORT_HOUR` (Guernsey hour, `0`–`23`)
+- `DAILY_OPS_REPORT_RECIPIENTS` (comma, semicolon, or newline separated list)
+
 On Cloudflare, define the OpenAI variables in the Worker environment or secrets for the deployed app. Keep `OPENAI_API_KEY` private and do not expose it to the browser.
 `OPENAI_MODEL` is optional. The application defaults to `gpt-4o-mini` when it is unset. Production may set `OPENAI_MODEL=gpt-4o-mini` as a Worker plaintext variable so the intended model is explicit. Do not prefix it with `NEXT_PUBLIC_`.
 Define `SUPABASE_SERVICE_ROLE_KEY` and `AUTOMATION_SCHEDULER_TOKEN` as private Worker secrets/variables only. Do not prefix them with `NEXT_PUBLIC_`.

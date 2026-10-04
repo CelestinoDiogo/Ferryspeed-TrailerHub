@@ -44,6 +44,7 @@ type MenuItem = {
   icon: ComponentType<{ className?: string }>;
   moduleKey: PermissionModuleKey;
   managerOnly?: boolean;
+  administratorOnly?: boolean;
 };
 
 type MenuGroup = {
@@ -104,6 +105,7 @@ const groupedItems: MenuGroup[] = [
       { label: "Roles", href: "/dashboard/settings/roles", icon: Settings, moduleKey: "settings" },
       { label: "Permissions", href: "/dashboard/settings/permissions", icon: Settings, moduleKey: "settings" },
       { label: "Automation Centre", href: "/dashboard/settings/automation", icon: Settings, moduleKey: "settings" },
+      { label: "Automatic Reports", href: "/dashboard/settings/automatic-reports", icon: Settings, moduleKey: "settings", administratorOnly: true },
       { label: "Operations Centre", href: "/dashboard/operations-command-centre", icon: Settings, moduleKey: "settings" },
     ],
   },
@@ -163,6 +165,7 @@ export function Sidebar({ onNavigate, mobile = false }: SidebarProps) {
         roleKey
         && canAccessModule(roleKey, item.moduleKey)
         && (!item.managerOnly || roleKey === "administrator" || roleKey === "supervisor")
+        && (!item.administratorOnly || roleKey === "administrator")
       )),
     }))
     .filter((group) => group.items.length > 0);
