@@ -1,4 +1,16 @@
 export const DAILY_OPERATIONS_REPORT_KEY = "daily_operations";
+export const DAMAGE_REPORT_REPORT_KEY = "damage_report";
+
+const VESSEL_TRAILER_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const damageReportOccurrenceKey = (vesselTrailerId: string) => {
+  const trimmed = vesselTrailerId.trim().toLowerCase();
+  if (!VESSEL_TRAILER_UUID_PATTERN.test(trimmed)) {
+    throw new Error("Damage report occurrence requires a vessel trailer id.");
+  }
+
+  return `vessel_trailer:${trimmed}`;
+};
 
 export const automaticReportSendKinds = ["scheduled", "test"] as const;
 export const automaticReportSendStatuses = ["claimed", "sent", "failed"] as const;

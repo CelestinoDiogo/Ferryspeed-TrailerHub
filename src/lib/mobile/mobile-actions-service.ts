@@ -1279,7 +1279,24 @@ const runCompleteInspection = async (
     };
   }
 
-  return persistInspection(supabase, trailer, payload, operatorName, true);
+  const result = await persistInspection(supabase, trailer, payload, operatorName, true);
+  if (!result.ok || !(payload.damage?.hasDamage ?? false)) {
+    return result;
+  }
+
+  try {
+    const { deliverAutomaticDamageReportAfterCompletion } = await import("@/lib/reports/automatic-damage-report");
+    return await deliverAutomaticDamageReportAfterCompletion(result, {
+      complete: true,
+      hasDamage: true,
+      vesselOperationId: trailer.vessel_operation_id,
+      vesselTrailerId: trailer.id,
+      sentBy: operatorName,
+    });
+  } catch {
+    console.error("Automatic damage report failed without changing the inspection.", { errorCode: "provider" });
+    return result;
+  }
 };
 
 const runConfirmDeparture = async (

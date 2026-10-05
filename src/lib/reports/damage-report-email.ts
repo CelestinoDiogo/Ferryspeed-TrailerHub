@@ -74,6 +74,48 @@ const valueOrDash = (value?: string | null) => {
   return trimmed ? trimmed : "-";
 };
 
+export const selectCurrentDamageRow = <T extends { id?: string | null; recorded_at?: string | null }>(rows: readonly T[]): T | null => {
+  if (rows.length === 0) {
+    return null;
+  }
+
+  return [...rows].sort((left, right) => {
+    const leftTime = left.recorded_at ?? "";
+    const rightTime = right.recorded_at ?? "";
+    if (leftTime !== rightTime) {
+      return rightTime.localeCompare(leftTime);
+    }
+
+    return (right.id ?? "").localeCompare(left.id ?? "");
+  })[0] ?? null;
+};
+
+export const DAMAGE_REPORT_TEST_BANNER = "THIS IS A TEST EMAIL. It is not an automatic Production Damage Report.";
+
+export const buildDamageReportTestMessage = () => {
+  const facts: DamageReportFacts = {
+    trailerNumber: "TEST",
+    vesselName: "TEST",
+    voyageReference: "TEST",
+    customer: "TEST",
+    bookingReference: "TEST",
+    damageDateTime: "TEST",
+    inspectionDateTime: "TEST",
+    damageType: "TEST",
+    damageLocation: "TEST",
+    severity: "TEST",
+    description: "Synthetic test only. No trailer inspection was read or changed.",
+    notes: DAMAGE_REPORT_TEST_BANNER,
+    recordedBy: "TrailerHub test",
+  };
+
+  return {
+    subject: `[TEST] ${buildDamageReportSubject(facts)}`,
+    text: [DAMAGE_REPORT_TEST_BANNER, "", buildDamageReportText(facts)].join("\n"),
+    html: `<p style="margin:0 0 16px 0;padding:10px 12px;background:#fef3c7;border:1px solid #f59e0b;font-weight:700;">${DAMAGE_REPORT_TEST_BANNER}</p>${buildDamageReportHtml(facts)}`,
+  };
+};
+
 export const buildDamageReportSubject = (facts: DamageReportFacts) =>
   `Damage Report — ${facts.trailerNumber}${facts.vesselName?.trim() ? ` — ${facts.vesselName.trim()}` : ""}`;
 

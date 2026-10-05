@@ -49,6 +49,7 @@ import {
   persistVesselInspectionDamage,
 } from "@/lib/operations/persist-inspection-damage";
 import { createTrailerActivity } from "@/lib/trailer-activity";
+import { requestAutomaticDamageReport } from "@/lib/reports/request-automatic-damage-report";
 
 type PhotoView = VesselInspectionPhotoRecord & { previewUrl?: string | null };
 type SelectedInspectionPhoto = {
@@ -910,6 +911,13 @@ function VesselInspectionPageContent() {
         } catch (activityError) {
           console.error("Unable to log trailer activity for inspection completion:", activityError);
         }
+      }
+
+      if (hasDamage) {
+        await requestAutomaticDamageReport({
+          operationId: operation.id,
+          vesselTrailerId: trailer.id,
+        });
       }
 
       await loadInspection();

@@ -36,6 +36,7 @@ import {
 } from "@/lib/temperature-tolerance";
 import { saveVesselInspectionPhoto } from "@/lib/vessel-inspection-photos";
 import { saveVesselOperationNotes } from "@/lib/vessel-operational-notes";
+import { requestAutomaticDamageReport } from "@/lib/reports/request-automatic-damage-report";
 
 export type TrailerFormState = {
   trailerNumber: string;
@@ -1495,6 +1496,13 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
 
         if (trailerUpdateError) {
           throw trailerUpdateError;
+        }
+
+        if (inspection.damage === "yes") {
+          await requestAutomaticDamageReport({
+            operationId: operation.id,
+            vesselTrailerId: trailer.id,
+          });
         }
 
         setInspectionByTrailer((current) => ({

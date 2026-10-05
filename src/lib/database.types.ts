@@ -741,6 +741,23 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["operational_email_send_history"]["Row"]>;
         Relationships: [];
       };
+      automatic_report_send_log: {
+        Row: {
+          id: string;
+          report_key: string;
+          occurrence_key: string;
+          send_kind: string;
+          status: string;
+          provider_message_id: string | null;
+          claimed_at: string | null;
+          sent_at: string | null;
+          error_code: string | null;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["automatic_report_send_log"]["Row"]>;
+        Update: Partial<Database["public"]["Tables"]["automatic_report_send_log"]["Row"]>;
+        Relationships: [];
+      };
     };
     Views: {
       compound_waiting_active: {
