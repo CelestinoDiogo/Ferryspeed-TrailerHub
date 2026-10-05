@@ -19,11 +19,8 @@ import {
 import { supabase } from "@/lib/supabase";
 import { getTrailerCurrentLocationLabel } from "@/lib/trailer-location";
 import {
-  buildActiveDeliveryStatusByTrailerId,
-  EXPORT_ACTIVE_STATUS_QUERY_VALUES,
   getExportAllocationStatusLabel,
   isTrailerPresentInCompoundInventory,
-  normalizeExportAllocationStatus,
   type ExportAllocationStatus,
 } from "@/lib/export-allocation";
 import {
@@ -32,8 +29,14 @@ import {
   isDateWithinHistoryRange,
   type HistoryDateRangeValue,
 } from "@/lib/history-date-range";
-import { fetchAllPagedRows } from "@/lib/reports/historical-lists-query";
 import { toOperationalLocalDateKey } from "@/lib/reports/operational-summary";
+import { loadDashboardSearchData, readSearchLoadError } from "@/lib/search/dashboard-search-load";
+import {
+  HISTORICAL_SEARCH_GROUP_DESCRIPTION,
+  historicalSearchHitLabel,
+  isActiveDashboardTrailer,
+  selectCompanyFleetTrailer,
+} from "@/lib/search/dashboard-search-presentation";
 import { getLocalDateInputValue } from "@/lib/vessel-operations";
 
 type TrailerRecord = {
@@ -207,9 +210,6 @@ type OperationalSnapshot = {
   fleetStatus: string;
 };
 
-const SEARCH_RESULTS_LIMIT = 500;
-const SEARCH_EVENTS_LIMIT = 1200;
-
 const formatDate = (value?: string | null) => {
   if (!value) {
     return "—";
@@ -253,6 +253,7 @@ function DashboardSearchPageContent() {
   const urlStatus = searchParams.get("status");
   const urlFilter = searchParams.get("filter");
   const urlSource = searchParams.get("source");
+  const hasDashboardFilter = Boolean(urlFilter || urlSource || urlStatus);
   const [search, setSearch] = useState("");
   const [trailers, setTrailers] = useState<TrailerRecord[]>([]);
   const [companyTrailers, setCompanyTrailers] = useState<CompanyTrailerRecord[]>([]);
@@ -261,7 +262,7 @@ function DashboardSearchPageContent() {
   const [vesselOperations, setVesselOperations] = useState<VesselOperationRecord[]>([]);
   const [trailerEvents, setTrailerEvents] = useState<TrailerEventRecord[]>([]);
   const [historyDateRange, setHistoryDateRange] = useState<HistoryDateRangeValue>(() => createHistoryDateRange("today"));
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(hasDashboardFilter);
   const [error, setError] = useState<string | null>(null);
 
   const todayKey = useMemo(() => getLocalDateInputValue(), []);
@@ -328,176 +329,60 @@ function DashboardSearchPageContent() {
   }, [isArrivalOrDepartureFilter]);
 
   useEffect(() => {
-    let isMounted = true;
-
-    const loadData = async () => {
-      setIsLoading(true);
+    const term = search.trim();
+    if (!activeFilter && !term) {
+      setTrailers([]);
+      setCompanyTrailers([]);
+      setDeliveryBookings([]);
+      setVesselOperationTrailers([]);
+      setVesselOperations([]);
+      setTrailerEvents([]);
       setError(null);
+      setIsLoading(false);
+      return;
+    }
 
-      try {
-        const activeStatuses = [...EXPORT_ACTIVE_STATUS_QUERY_VALUES];
-        const [
-          trailerData,
-          { data: companyData, error: companyError },
-          { data: exportData, error: exportError },
-          { data: deliveryData, error: deliveryError },
-          { data: vesselTrailerData, error: vesselTrailerError },
-        ] = await Promise.all([
-          fetchAllPagedRows<TrailerRecord>((from, to) =>
-            supabase
-              .from("trailers")
-              .select("id, trailer_number, load_status, customer, consignee, container_number, compound_position, arrival_date, departure_date, trailer_source, external_company, external_reference, is_local, operational_status")
-              .order("arrival_date", { ascending: false })
-              .range(from, to),
-          ),
-          supabase
-            .from("company_trailers")
-            .select("id, trailer_number, prefix, numeric_part")
-            .limit(SEARCH_RESULTS_LIMIT)
-            .order("trailer_number", { ascending: true }),
-          supabase
-            .from("export_allocations")
-            .select("id, trailer_id, status, customer, collection_date, haulier, booking_reference, updated_at")
-            .in("status", activeStatuses)
-            .limit(SEARCH_RESULTS_LIMIT)
-            .order("updated_at", { ascending: false }),
-          supabase
-            .from("delivery_bookings")
-            .select("id, trailer_id, delivery_date, delivery_time, customer, consignee, delivery_location, booking_reference, escort_required, status, notes, created_at, updated_at, delivered_at, waiting_collection_since, collection_due_date, collected_at, demurrage_free_days, demurrage_daily_rate, demurrage_currency, demurrage_notes")
-            .not("status", "in", '("collected","cancelled")')
-            .limit(SEARCH_RESULTS_LIMIT)
-            .order("updated_at", { ascending: false }),
-          supabase
-            .from("vessel_operation_trailers")
-            .select("id, vessel_operation_id, trailer_id, trailer_number, customer, booking_reference, load_status, load_description, temperature_required, expected_front_temperature, expected_rear_temperature, expected_temperature_unit, priority_level, priority_reason, planned_destination, planning_notes, status, arrived_at, arrival_status, arrival_confirmed_at, arrival_record_id, arrival_confirmed_by, inspection_started_at, inspection_completed_at, position_assigned_at, assigned_position, has_damage, has_temperature_alert, created_at, updated_at")
-            .limit(SEARCH_RESULTS_LIMIT)
-            .order("created_at", { ascending: false }),
-        ]);
+    let isMounted = true;
+    setIsLoading(true);
+    setError(null);
 
-        if (companyError) {
-          throw companyError;
-        }
-
-        if (exportError) {
-          throw exportError;
-        }
-
-        if (deliveryError) {
-          throw deliveryError;
-        }
-
-        if (vesselTrailerError) {
-          throw vesselTrailerError;
-        }
-
-        if (!isMounted) {
-          return;
-        }
-
-        const trailerRows = trailerData;
-        const companyRows = (companyData ?? []) as CompanyTrailerRecord[];
-        const deliveryRows = (deliveryData ?? []) as DeliveryBookingRecord[];
-        const vesselTrailerRows = (vesselTrailerData ?? []) as VesselOperationTrailerRecord[];
-        const trailerIds = trailerRows.map((item) => item.id);
-        const trailerNumbers = Array.from(new Set([
-          ...trailerRows.map((item) => item.trailer_number).filter((value): value is string => Boolean(value?.trim())),
-          ...companyRows.map((item) => item.trailer_number).filter((value): value is string => Boolean(value?.trim())),
-          ...vesselTrailerRows.map((item) => item.trailer_number).filter((value): value is string => Boolean(value?.trim())),
-        ]));
-        const vesselOperationIds = Array.from(new Set(vesselTrailerRows.map((item) => item.vessel_operation_id)));
-
-        const [vesselOperationsResult, trailerEventsByIdResult, trailerEventsByNumberResult] = await Promise.all([
-          vesselOperationIds.length > 0
-            ? supabase
-                .from("vessel_operations")
-                .select("id, vessel_name, sailing_reference, origin_port, berth, expected_arrival_at, actual_arrival_at, status, list_status, list_confirmed_at, list_confirmed_by, notes, created_at, updated_at")
-                .in("id", vesselOperationIds)
-            : Promise.resolve({ data: [], error: null }),
-          trailerIds.length > 0
-            ? supabase
-                .from("trailer_events")
-                .select("id, trailer_id, trailer_number, event_type, event_description, old_value, new_value, created_at, created_by")
-                .in("trailer_id", trailerIds)
-                .limit(SEARCH_EVENTS_LIMIT)
-                .order("created_at", { ascending: false })
-            : Promise.resolve({ data: [], error: null }),
-          trailerNumbers.length > 0
-            ? supabase
-                .from("trailer_events")
-                .select("id, trailer_id, trailer_number, event_type, event_description, old_value, new_value, created_at, created_by")
-                .in("trailer_number", trailerNumbers)
-                .limit(SEARCH_EVENTS_LIMIT)
-                .order("created_at", { ascending: false })
-            : Promise.resolve({ data: [], error: null }),
-        ]);
-
-        if (vesselOperationsResult.error) {
-          throw vesselOperationsResult.error;
-        }
-
-        if (trailerEventsByIdResult.error) {
-          throw trailerEventsByIdResult.error;
-        }
-
-        if (trailerEventsByNumberResult.error) {
-          throw trailerEventsByNumberResult.error;
-        }
-
-        const exportByTrailer = new Map<string, TrailerRecord["active_export_allocation"]>();
-        (exportData ?? []).forEach((row) => {
-          const trailerId = (row as { trailer_id?: string | null }).trailer_id;
-          if (!trailerId || exportByTrailer.has(trailerId)) {
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const data = await loadDashboardSearchData(supabase, {
+            search,
+            activeFilter,
+            historyDateRange,
+          });
+          if (!isMounted) {
             return;
           }
 
-          exportByTrailer.set(trailerId, {
-            id: (row as { id: string }).id,
-            status: normalizeExportAllocationStatus((row as { status?: string | null }).status),
-            customer: (row as { customer?: string | null }).customer ?? null,
-            collection_date: (row as { collection_date?: string | null }).collection_date ?? null,
-            haulier: (row as { haulier?: string | null }).haulier ?? null,
-            booking_reference: (row as { booking_reference?: string | null }).booking_reference ?? null,
-          });
-        });
+          setTrailers(data.trailers as TrailerRecord[]);
+          setCompanyTrailers(data.companyTrailers as CompanyTrailerRecord[]);
+          setDeliveryBookings(data.deliveryBookings as DeliveryBookingRecord[]);
+          setVesselOperationTrailers(data.vesselOperationTrailers as VesselOperationTrailerRecord[]);
+          setVesselOperations(data.vesselOperations as VesselOperationRecord[]);
+          setTrailerEvents(data.trailerEvents as TrailerEventRecord[]);
+        } catch (err) {
+          if (!isMounted) {
+            return;
+          }
 
-        const deliveryStatusByTrailer = buildActiveDeliveryStatusByTrailerId(deliveryRows);
-        const enrichedTrailers = ((trailerData ?? []) as TrailerRecord[]).map((item) => ({
-          ...item,
-          active_export_allocation: exportByTrailer.get(item.id) ?? null,
-          active_delivery_status: deliveryStatusByTrailer.get(item.id) ?? null,
-        }));
-
-        setTrailers(enrichedTrailers);
-        setCompanyTrailers(companyRows);
-        setDeliveryBookings(deliveryRows);
-        setVesselOperationTrailers(vesselTrailerRows);
-        setVesselOperations((vesselOperationsResult.data ?? []) as VesselOperationRecord[]);
-        setTrailerEvents(
-          [
-            ...((trailerEventsByIdResult.data ?? []) as TrailerEventRecord[]),
-            ...((trailerEventsByNumberResult.data ?? []) as TrailerEventRecord[]),
-          ].filter((row, index, rows) => rows.findIndex((candidate) => candidate.id === row.id) === index),
-        );
-      } catch (err) {
-        if (!isMounted) {
-          return;
+          setError(readSearchLoadError(err));
+        } finally {
+          if (isMounted) {
+            setIsLoading(false);
+          }
         }
-
-        const message = err instanceof Error ? err.message : "Unable to load search data.";
-        setError(message);
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    };
-
-    void loadData();
+      })();
+    }, 250);
 
     return () => {
       isMounted = false;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [activeFilter, historyDateRange, search]);
 
   const operationalSnapshots = useMemo(() => {
     const snapshots = new Map<string, OperationalSnapshot>();
@@ -627,8 +512,7 @@ function DashboardSearchPageContent() {
 
     const normalizedLoadStatus = (value?: string | null) => value?.trim().toLowerCase() ?? "";
 
-    const isActiveTrailer = (item: TrailerRecord) =>
-      item.departure_date === null || item.departure_date === undefined || item.departure_date === "";
+    const isActiveTrailer = (item: TrailerRecord) => isActiveDashboardTrailer(item);
 
     const matchesTextSearch = (values: Array<string | null | undefined>) => {
       if (!hasSearchTerm) {
@@ -670,14 +554,18 @@ function DashboardSearchPageContent() {
 
     const toTrailerItem = (item: TrailerRecord, status: string) => {
       const snapshot = operationalSnapshots.get(`trailer:${item.id}`);
-      const currentLocation = getTrailerCurrentLocationLabel({
-        departureDate: item.departure_date,
-        isLocal: item.is_local,
-        compoundPosition: item.compound_position,
-        waitingForCompound: snapshot?.stage === "hold",
-        exportLocation: snapshot?.location?.includes("Export") ? snapshot.location : null,
-        fallbackLocation: snapshot?.location ?? null,
-      });
+      const departedLabel = isActiveTrailer(item) ? null : historicalSearchHitLabel();
+      const currentLocation = departedLabel
+        ? departedLabel.location
+        : getTrailerCurrentLocationLabel({
+            departureDate: item.departure_date,
+            isLocal: item.is_local,
+            compoundPosition: item.compound_position,
+            waitingForCompound: snapshot?.stage === "hold",
+            exportLocation: snapshot?.location?.includes("Export") ? snapshot.location : null,
+            fallbackLocation: snapshot?.location ?? null,
+          });
+      const stageLabel = departedLabel?.status ?? snapshot?.stageLabel ?? status;
       return {
       id: item.id,
       trailer_number: item.trailer_number,
@@ -693,9 +581,9 @@ function DashboardSearchPageContent() {
       external_reference: item.external_reference,
       is_local: item.is_local,
       active_export_allocation: item.active_export_allocation ?? null,
-      status,
-      operational_stage: snapshot?.stageLabel ?? status,
-      current_operational_status: snapshot?.stageLabel ?? status,
+      status: departedLabel?.status ?? status,
+      operational_stage: stageLabel,
+      current_operational_status: stageLabel,
       current_location: currentLocation,
       operational_location: currentLocation,
       vessel: snapshot?.vessel ?? null,
@@ -719,7 +607,7 @@ function DashboardSearchPageContent() {
         {
           id: "historical",
           title: "Historical movements",
-          description: "Trailers already departed",
+          description: HISTORICAL_SEARCH_GROUP_DESCRIPTION,
           accent: "from-violet-500 to-fuchsia-600",
           items: [],
         },
@@ -843,16 +731,24 @@ function DashboardSearchPageContent() {
     const companyItems = companyTrailers
       .filter((item) => matchesCompanyTrailer(item))
       .map((item) => {
-        const matchingTrailer = trailers.find((trailer) => normalizeText(trailer.trailer_number) === normalizeText(item.trailer_number));
+        const matchingTrailer = selectCompanyFleetTrailer(
+          trailers.filter((trailer) => normalizeText(trailer.trailer_number) === normalizeText(item.trailer_number)),
+        );
+        const fleetDeparted = matchingTrailer ? !isActiveTrailer(matchingTrailer) : false;
+        const departedLabel = fleetDeparted ? historicalSearchHitLabel() : null;
         const companySnapshot = operationalSnapshots.get(`company:${item.id}`);
-        const currentLocation = getTrailerCurrentLocationLabel({
-          departureDate: matchingTrailer?.departure_date,
-          isLocal: matchingTrailer?.is_local,
-          compoundPosition: matchingTrailer?.compound_position,
-          waitingForCompound: companySnapshot?.stage === "hold",
-          exportLocation: companySnapshot?.location?.includes("Export") ? companySnapshot.location : null,
-          fallbackLocation: companySnapshot?.location ?? null,
-        });
+        const currentLocation = departedLabel
+          ? departedLabel.location
+          : getTrailerCurrentLocationLabel({
+              departureDate: matchingTrailer?.departure_date,
+              isLocal: matchingTrailer?.is_local,
+              compoundPosition: matchingTrailer?.compound_position,
+              waitingForCompound: companySnapshot?.stage === "hold",
+              exportLocation: companySnapshot?.location?.includes("Export") ? companySnapshot.location : null,
+              fallbackLocation: companySnapshot?.location ?? null,
+            });
+        const fleetStatus = departedLabel?.status
+          ?? (matchingTrailer ? (matchingTrailer.operational_status ?? companySnapshot?.stageLabel ?? "Trailer Record") : "Fleet Record");
         return {
           id: item.id,
           trailer_number: item.trailer_number,
@@ -861,16 +757,16 @@ function DashboardSearchPageContent() {
           customer: "—",
           consignee: "—",
           container: "—",
-          arrival_date: null,
-          departure_date: null,
+          arrival_date: matchingTrailer?.arrival_date ?? null,
+          departure_date: matchingTrailer?.departure_date ?? null,
           trailer_source: "company",
           external_company: null,
           external_reference: null,
           is_local: false,
           active_export_allocation: null,
-          status: matchingTrailer ? (matchingTrailer.operational_status ?? "Trailer Record") : "Fleet Record",
-          operational_stage: matchingTrailer ? (matchingTrailer.operational_status ?? operationalSnapshots.get(`company:${item.id}`)?.stageLabel ?? "Trailer Record") : "Fleet Record",
-          current_operational_status: matchingTrailer ? (matchingTrailer.operational_status ?? operationalSnapshots.get(`company:${item.id}`)?.stageLabel ?? "Trailer Record") : "Fleet Record",
+          status: fleetStatus,
+          operational_stage: fleetStatus,
+          current_operational_status: fleetStatus,
           current_location: currentLocation,
           operational_location: currentLocation,
           vessel: operationalSnapshots.get(`company:${item.id}`)?.vessel ?? null,
@@ -893,7 +789,7 @@ function DashboardSearchPageContent() {
       {
         id: "historical",
         title: "Historical movements",
-        description: "Trailers already departed",
+        description: HISTORICAL_SEARCH_GROUP_DESCRIPTION,
         accent: "from-violet-500 to-fuchsia-600",
         items: historicalItems,
       },
@@ -995,7 +891,14 @@ function DashboardSearchPageContent() {
           <input
             id="global-search"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              setSearch(value);
+              if (value.trim() || activeFilter) {
+                setIsLoading(true);
+                setError(null);
+              }
+            }}
             placeholder="Search by trailer number, container, customer, consignee, position, or prefix"
             className="w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none ring-0"
           />
