@@ -90,6 +90,7 @@ const createHarness = (options?: {
   context?: DamageReportLoadedContext | null;
   config?: typeof enabledConfig;
   failSend?: boolean;
+  failAttachment?: boolean;
 }) => {
   const claims = new Map<string, { id: string; status: "claimed" | "sent" | "failed"; errorCode: string | null }>();
   const history: DamageHistoryInsert[] = [];
@@ -134,6 +135,10 @@ const createHarness = (options?: {
       return options?.context === undefined ? damageContext() : options.context;
     },
     async downloadAttachment(storagePath) {
+      if (options?.failAttachment) {
+        return null;
+      }
+
       return storagePath.endsWith("damage.jpg") ? new Uint8Array([1, 2, 3]) : null;
     },
     async insertHistory(row) {
@@ -318,6 +323,14 @@ describe("automatic damage report dispatch", () => {
     const result = await withoutPhotos.dispatch();
     expect(result.outcome).toBe("sent");
     expect(withoutPhotos.send.mock.calls[0]?.[0].attachments).toEqual([]);
+  });
+
+  it("does not send or record success when a selected damage photo is missing", async () => {
+    const harness = createHarness({ failAttachment: true });
+    const result = await harness.dispatch();
+    expect(result).toEqual({ outcome: "failed", errorCode: "provider" });
+    expect(harness.send).not.toHaveBeenCalled();
+    expect(harness.history[0]?.delivery_status).toBe("failed");
   });
 
   it("selects the latest damage row when more than one remains", () => {

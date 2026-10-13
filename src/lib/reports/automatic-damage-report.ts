@@ -15,6 +15,8 @@ import {
   buildDamageReportHtml,
   buildDamageReportSubject,
   buildDamageReportText,
+  collectDamageReportAttachments,
+  DamageAttachmentError,
   selectCurrentDamageRow,
   selectDamageReportPhotos,
   type DamageReportFacts,
@@ -22,18 +24,6 @@ import {
 } from "@/lib/reports/damage-report-email";
 import { VESSEL_INSPECTION_PHOTO_BUCKET } from "@/lib/vessel-inspection-photos";
 import { formatVesselDateTime } from "@/lib/vessel-operations";
-
-const extensionToMime: Record<string, string> = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-};
-
-const mimeFromPath = (pathValue: string) => {
-  const extension = pathValue.split(".").pop()?.toLowerCase() ?? "";
-  return extensionToMime[extension] ?? "application/octet-stream";
-};
 
 const SAFE_ERROR_CODES = new Set(["configuration", "invalid_request", "provider", "claim_failed"]);
 
@@ -442,23 +432,15 @@ export async function dispatchAutomaticDamageReport(
       return recordFailure(store, claim.id, historyBase, "configuration");
     }
 
-    const attachments = [];
-    for (const photo of photos) {
-      const storagePath = photo.storage_path?.trim();
-      if (!storagePath) {
-        continue;
+    let attachments;
+    try {
+      attachments = await collectDamageReportAttachments(photos, (storagePath) => store.downloadAttachment(storagePath));
+    } catch (attachmentError) {
+      if (attachmentError instanceof DamageAttachmentError) {
+        return recordFailure(store, claim.id, historyBase, "provider");
       }
 
-      const content = await store.downloadAttachment(storagePath);
-      if (!content) {
-        continue;
-      }
-
-      attachments.push({
-        filename: photo.file_name?.trim() || storagePath.split("/").pop() || "damage-photo.jpg",
-        contentType: mimeFromPath(storagePath),
-        content,
-      });
+      throw attachmentError;
     }
 
     try {

@@ -124,6 +124,22 @@ type GmailTokenResponse = {
 };
 
 const CONFIGURATION_OAUTH_ERRORS = new Set(["invalid_grant", "invalid_client"]);
+const FULL_GMAIL_SCOPE = "https://mail.google.com/";
+const MAX_MIME_LINE_LENGTH = 998;
+
+const scopeAllowsGmailSend = (scope: string) => {
+  const scopes = scope.split(/\s+/).filter(Boolean);
+  return scopes.includes(GMAIL_SEND_SCOPE) || scopes.includes(FULL_GMAIL_SCOPE);
+};
+
+const readSafeProviderCode = (value: unknown) => {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const code = value.trim();
+  return /^[a-zA-Z0-9_.-]{1,64}$/.test(code) ? code : null;
+};
 
 const logGmailDiagnostic = (event: string, meta: { status?: number; error?: string }) => {
   console.error("gmail-provider", event, {
@@ -179,7 +195,7 @@ const requestGmailAccessToken = async () => {
     throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider");
   }
 
-  if (payload.scope && !payload.scope.split(/\s+/).includes(GMAIL_SEND_SCOPE)) {
+  if (payload.scope && !scopeAllowsGmailSend(payload.scope)) {
     logGmailDiagnostic("oauth_refresh_rejected", { status: response.status, error: "missing_gmail_send_scope" });
     throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration");
   }
@@ -256,18 +272,19 @@ const buildMimeMessage = (input: SendEmailInput) => {
       : `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
   ].filter(Boolean);
 
+  const encodedBodyPart = (contentType: string, body: string) => [
+    `Content-Type: ${contentType}`,
+    "Content-Transfer-Encoding: base64",
+    "",
+    toBase64Lines(Buffer.from(body, "utf8")),
+  ];
+
   const alternativePart = [
     `--${altBoundary}`,
-    "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: 8bit",
-    "",
-    plainBody,
+    ...encodedBodyPart("text/plain; charset=UTF-8", plainBody),
     "",
     `--${altBoundary}`,
-    "Content-Type: text/html; charset=UTF-8",
-    "Content-Transfer-Encoding: 8bit",
-    "",
-    htmlBody,
+    ...encodedBodyPart("text/html; charset=UTF-8", htmlBody),
     "",
     `--${altBoundary}--`,
   ];
@@ -292,8 +309,14 @@ const buildMimeMessage = (input: SendEmailInput) => {
     parts.push(`--${mixedBoundary}--`, "");
   }
 
+  const mime = parts.join("\r\n");
+  if (mime.split("\r\n").some((line) => line.length > MAX_MIME_LINE_LENGTH)) {
+    logGmailDiagnostic("gmail_mime_line_too_long", { error: "mime_line_too_long" });
+    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider");
+  }
+
   return {
-    raw: toBase64Url(parts.join("\r\n")),
+    raw: toBase64Url(mime),
     recipients: to,
     cc,
     bcc,
@@ -306,9 +329,36 @@ type GmailSendResponse = {
   id?: string;
 };
 
+const gmailSendFailureMessage = (status: number) => {
+  if (status === 400) {
+    return "Gmail rejected the message. The email was not sent.";
+  }
+
+  if (status === 401 || status === 403) {
+    return "Gmail refused the send request. The email was not sent.";
+  }
+
+  return "The email could not be sent. Please try again.";
+};
+
+const readGmailSendFailureCode = async (response: Response) => {
+  try {
+    const payload = (await response.json()) as {
+      error?: string | { status?: string; errors?: Array<{ reason?: string }> };
+    };
+    if (typeof payload.error === "string") {
+      return readSafeProviderCode(payload.error) ?? "send_failed";
+    }
+
+    return readSafeProviderCode(payload.error?.errors?.[0]?.reason) ?? readSafeProviderCode(payload.error?.status) ?? "send_failed";
+  } catch {
+    return "send_failed";
+  }
+};
+
 export async function sendEmail(input: SendEmailInput) {
-  const accessToken = await requestGmailAccessToken();
   const built = buildMimeMessage(input);
+  const accessToken = await requestGmailAccessToken();
 
   let response: Response;
   try {
@@ -326,8 +376,9 @@ export async function sendEmail(input: SendEmailInput) {
   }
 
   if (!response.ok) {
-    logGmailDiagnostic("gmail_send_rejected", { status: response.status, error: "send_failed" });
-    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider");
+    const providerCode = await readGmailSendFailureCode(response);
+    logGmailDiagnostic("gmail_send_rejected", { status: response.status, error: providerCode });
+    throw new EmailProviderError(gmailSendFailureMessage(response.status), 502, "provider");
   }
 
   let payload: GmailSendResponse = {};

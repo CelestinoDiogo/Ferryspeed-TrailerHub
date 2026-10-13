@@ -82,7 +82,7 @@ describe("saved inspection photo display", () => {
     expect(inspectionPage).toContain("Take Photo");
     expect(inspectionPage).toContain("Upload Photo");
     expect(inspectionPage).toContain("Save Inspection");
-    expect(inspectionPage).toContain("Send Damage Email");
+    expect(inspectionPage).toContain("DamageEmailSendControls");
     expect(inspectionPage).toContain("persistVesselInspectionDamage");
     expect(inspectionPage).toContain("inspection_started_at: nowIso");
     expect(inspectionPage).toContain('.from("vessel_inspection_temperatures")');

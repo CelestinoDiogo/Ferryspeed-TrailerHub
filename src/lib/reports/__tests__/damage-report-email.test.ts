@@ -8,6 +8,8 @@ import {
   buildDamageReportHtml,
   buildDamageReportSubject,
   buildDamageReportText,
+  collectDamageReportAttachments,
+  DamageAttachmentError,
   selectDamageReportPhotos,
 } from "@/lib/reports/damage-report-email";
 import { REPORT_FOOTER_LINE } from "@/lib/print/report-branding";
@@ -72,6 +74,29 @@ describe("damage report photo ownership", () => {
     });
 
     expect(selected.map((photo) => photo.id)).toEqual(["inspection"]);
+  });
+
+  it("sends without attachments when no damage photos were selected", async () => {
+    const attachments = await collectDamageReportAttachments([], async () => null);
+    expect(attachments).toEqual([]);
+  });
+
+  it("fails closed when a selected damage photo cannot be downloaded", async () => {
+    await expect(
+      collectDamageReportAttachments(
+        [
+          {
+            id: "own-damage",
+            vessel_trailer_id: trailerId,
+            vessel_operation_id: operationId,
+            category: "damage",
+            storage_path: `vessel-inspections/${operationId}/${trailerId}/a.jpg`,
+            file_name: "dent.jpg",
+          },
+        ],
+        async () => null,
+      ),
+    ).rejects.toBeInstanceOf(DamageAttachmentError);
   });
 
   it("rejects storage paths that do not belong to the trailer", () => {
@@ -146,8 +171,16 @@ describe("damage email trigger", () => {
       "utf8",
     );
 
-    expect(boatCheck).toContain("Send Damage Email");
+    const sendControls = readFileSync(
+      path.resolve(process.cwd(), "src/components/vessel/damage-email-send-controls.tsx"),
+      "utf8",
+    );
+    expect(sendControls).toContain("Send Damage Email");
+    expect(sendControls).toContain("beginSend");
+    expect(boatCheck).toContain("DamageEmailSendControls");
     expect(boatCheck).toContain("handleSendDamageEmail");
+    expect(boatCheck).toContain("setDamageEmailStatusKind(\"success\")");
+    expect(boatCheck).toContain("setDamageEmailStatusKind(\"error\")");
     expect(boatCheck).toContain("resend: damageEmailAlreadySent");
     expect(boatCheck).not.toContain("handleSaveInspection().then");
     const saveStart = boatCheck.indexOf("const handleSaveInspection");

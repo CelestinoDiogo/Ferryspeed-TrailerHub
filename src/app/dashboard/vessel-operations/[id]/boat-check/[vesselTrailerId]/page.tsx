@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SuccessToast } from "@/components/common/success-toast";
+import { DamageEmailSendControls } from "@/components/vessel/damage-email-send-controls";
 import { supabase } from "@/lib/supabase";
 import {
   buildVesselSupabaseErrorMessage,
@@ -213,6 +214,7 @@ function VesselInspectionPageContent() {
   const [success, setSuccess] = useState<string | null>(null);
   const [storageStatus, setStorageStatus] = useState<string | null>(null);
   const [damageEmailStatus, setDamageEmailStatus] = useState<string | null>(null);
+  const [damageEmailStatusKind, setDamageEmailStatusKind] = useState<"success" | "error" | "info">("info");
   const [damageEmailWording, setDamageEmailWording] = useState("");
   const [isSendingDamageEmail, setIsSendingDamageEmail] = useState(false);
   const [isDraftingDamageEmail, setIsDraftingDamageEmail] = useState(false);
@@ -981,7 +983,7 @@ function VesselInspectionPageContent() {
         body: body ? JSON.stringify(body) : undefined,
       });
 
-      const payload = (await response.json().catch(() => ({}))) as { error?: string; wording?: string; alreadySent?: boolean; lastSend?: { delivery_status?: string } | null };
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; wording?: string; alreadySent?: boolean; photoCount?: number; message?: string; lastSend?: { delivery_status?: string } | null };
       if (!response.ok) {
         const error = new Error(payload.error || "Damage email request failed.") as Error & { alreadySent?: boolean };
         error.alreadySent = payload.alreadySent;
@@ -1015,8 +1017,10 @@ function VesselInspectionPageContent() {
     try {
       const payload = await requestDamageEmailApi("PUT", { vesselTrailerId });
       setDamageEmailWording(payload.wording ?? "");
+      setDamageEmailStatusKind("info");
       setDamageEmailStatus("Review the suggested wording before sending. Factual inspection fields were not changed.");
     } catch (draftError) {
+      setDamageEmailStatusKind("error");
       setDamageEmailStatus(draftError instanceof Error ? draftError.message : "AI wording is unavailable. Use the recorded notes.");
     } finally {
       setIsDraftingDamageEmail(false);
@@ -1031,19 +1035,27 @@ function VesselInspectionPageContent() {
     setIsSendingDamageEmail(true);
     setDamageEmailStatus(null);
     try {
-      await requestDamageEmailApi("POST", {
+      const payload = await requestDamageEmailApi("POST", {
         vesselTrailerId,
         wording: damageEmailWording.trim() || undefined,
         resend: damageEmailAlreadySent,
       });
+      const photoCount = typeof payload.photoCount === "number" ? payload.photoCount : 0;
       setDamageEmailAlreadySent(true);
-      setDamageEmailStatus("Damage report email sent.");
+      setDamageEmailStatusKind("success");
+      setDamageEmailStatus(
+        photoCount > 0
+          ? `Damage report email sent with ${photoCount} damage photo${photoCount === 1 ? "" : "s"}.`
+          : "Damage report email sent.",
+      );
     } catch (sendError) {
       const alreadySent = Boolean((sendError as Error & { alreadySent?: boolean }).alreadySent);
       if (alreadySent) {
         setDamageEmailAlreadySent(true);
-        setDamageEmailStatus("A damage email was already sent. Press SEND DAMAGE EMAIL again to resend.");
+        setDamageEmailStatusKind("info");
+        setDamageEmailStatus("A damage email was already sent. Press Resend Damage Email to send again.");
       } else {
+        setDamageEmailStatusKind("error");
         setDamageEmailStatus(sendError instanceof Error ? sendError.message : "The damage email could not be sent. Inspection data was not changed.");
       }
     } finally {
@@ -1404,32 +1416,18 @@ function VesselInspectionPageContent() {
           <section className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-5 shadow-lg shadow-black/20">
             <p className="text-sm font-semibold uppercase tracking-[0.3em] text-amber-200">Damage Email</p>
             <p className="mt-2 text-sm text-amber-100">Send only after the damage record and photos are complete. This does not replace saving the inspection.</p>
-            <textarea
-              rows={4}
-              value={damageEmailWording}
-              onChange={(event) => setDamageEmailWording(event.target.value)}
-              className="mt-3 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none"
-              placeholder="Optional reviewed wording. Leave blank to send the recorded damage description."
+            <DamageEmailSendControls
+              wording={damageEmailWording}
+              onWordingChange={setDamageEmailWording}
+              status={damageEmailStatus}
+              statusKind={damageEmailStatusKind}
+              isSending={isSendingDamageEmail}
+              isDrafting={isDraftingDamageEmail}
+              alreadySent={damageEmailAlreadySent}
+              disabled={isReadOnly}
+              onDraft={() => void handleDraftDamageEmail()}
+              onSend={handleSendDamageEmail}
             />
-            {damageEmailStatus ? <p className="mt-2 text-sm text-amber-100">{damageEmailStatus}</p> : null}
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <button
-                type="button"
-                onClick={() => void handleDraftDamageEmail()}
-                disabled={isDraftingDamageEmail || isSendingDamageEmail || isReadOnly}
-                className="rounded-2xl border border-white/10 bg-slate-800 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-60"
-              >
-                {isDraftingDamageEmail ? "Preparing wording..." : "Suggest Wording"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSendDamageEmail()}
-                disabled={isSendingDamageEmail || isReadOnly}
-                className="rounded-2xl bg-cyan-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-60"
-              >
-                {isSendingDamageEmail ? "Sending..." : damageEmailAlreadySent ? "Resend Damage Email" : "Send Damage Email"}
-              </button>
-            </div>
           </section>
         ) : null}
         </fieldset>

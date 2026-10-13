@@ -69,6 +69,50 @@ export const assertPhotoStoragePathOwnership = (
   return storagePath.startsWith(expectedPrefix) && !storagePath.includes("..") && !storagePath.includes("\\");
 };
 
+const extensionToMime: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+};
+
+export class DamageAttachmentError extends Error {
+  constructor() {
+    super("Damage photos could not be attached, so the email was not sent.");
+    this.name = "DamageAttachmentError";
+  }
+}
+
+export type CollectedDamageAttachment = {
+  filename: string;
+  contentType: string;
+  content: Uint8Array;
+};
+
+export async function collectDamageReportAttachments(
+  photos: DamageReportPhotoCandidate[],
+  download: (storagePath: string) => Promise<Uint8Array | null>,
+): Promise<CollectedDamageAttachment[]> {
+  const attachments: CollectedDamageAttachment[] = [];
+
+  for (const photo of photos) {
+    const storagePath = photo.storage_path?.trim() ?? "";
+    const content = storagePath ? await download(storagePath) : null;
+    if (!storagePath || !content || content.byteLength === 0) {
+      throw new DamageAttachmentError();
+    }
+
+    const extension = storagePath.split(".").pop()?.toLowerCase() ?? "";
+    attachments.push({
+      filename: photo.file_name?.trim() || storagePath.split("/").pop() || "damage-photo.jpg",
+      contentType: extensionToMime[extension] ?? "application/octet-stream",
+      content,
+    });
+  }
+
+  return attachments;
+};
+
 const valueOrDash = (value?: string | null) => {
   const trimmed = value?.trim();
   return trimmed ? trimmed : "-";

@@ -18,6 +18,14 @@ const decodeRawMime = (raw: string) => {
   return Buffer.from(padded, "base64").toString("utf8");
 };
 
+const decodeMimeBody = (mime: string, contentType: string) => {
+  const marker = `Content-Type: ${contentType}`;
+  const start = mime.indexOf(marker);
+  const section = mime.slice(start);
+  const encoded = section.split("\r\n\r\n")[1]?.split("\r\n--")[0]?.replace(/\r\n/g, "") ?? "";
+  return Buffer.from(encoded, "base64").toString("utf8");
+};
+
 describe("gmail provider", () => {
   const fetchMock = vi.fn();
   const envKeys = [
@@ -143,16 +151,52 @@ describe("gmail provider", () => {
     expect(sendCall[1].headers.Authorization).toBe("Bearer ya29.access");
     const sendPayload = JSON.parse(sendCall[1].body as string) as { raw: string };
     const mime = decodeRawMime(sendPayload.raw);
+    expect(mime.split("\r\n").every((line) => line.length <= 998)).toBe(true);
     expect(mime).toContain("From: Ferryspeed TrailerHub <sender@example.com>");
     expect(mime).toContain("To: claims@example.com");
     expect(mime).toContain("Subject: =?UTF-8?B?");
     expect(mime).toContain("Content-Type: text/plain; charset=UTF-8");
     expect(mime).toContain("Content-Type: text/html; charset=UTF-8");
-    expect(mime).toContain("Trailer DDF14 has recorded damage.");
+    expect(decodeMimeBody(mime, "text/plain; charset=UTF-8")).toContain("Trailer DDF14 has recorded damage.");
+    expect(decodeMimeBody(mime, "text/html; charset=UTF-8")).toContain("Trailer DDF14 has recorded damage.");
     expect(mime).toContain("Content-Transfer-Encoding: base64");
     expect(mime).toContain("filename=\"damage.jpg\"");
     expect(mime).not.toContain("test-refresh-token");
     expect(mime).not.toContain("ya29.access");
+  });
+
+  it("refreshes an access token and sends with that token", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "ya29.refreshed", scope: "https://mail.google.com/" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "msg-refresh" }), { status: 200 }));
+
+    const { sendEmail } = await loadProvider();
+    const result = await sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body after refresh" });
+    expect(result.providerMessageId).toBe("msg-refresh");
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe("Bearer ya29.refreshed");
+    expectSafeLogs();
+  });
+
+  it("rejects a missing or invalid recipient before calling Gmail", async () => {
+    const { sendEmail, EmailProviderError } = await loadProvider();
+    await expect(sendEmail({ to: [], subject: "Test", text: "Body" })).rejects.toBeInstanceOf(EmailProviderError);
+    await expect(sendEmail({ to: ["not-an-email"], subject: "Test", text: "Body" })).rejects.toMatchObject({ status: 400, kind: "invalid_request" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps a long HTML body inside Gmail's line limit and still decodes it", async () => {
+    const longHtml = `<p>${"damage ".repeat(400)}</p>`;
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "ya29.access" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "msg-long" }), { status: 200 }));
+
+    const { sendEmail } = await loadProvider();
+    await sendEmail({ to: ["claims@example.com"], subject: "Long", text: "Short text", html: longHtml });
+    const mime = decodeRawMime(JSON.parse(fetchMock.mock.calls[1][1].body as string).raw as string);
+    expect(longHtml.length).toBeGreaterThan(998);
+    expect(mime.split("\r\n").every((line) => line.length <= 998)).toBe(true);
+    expect(decodeMimeBody(mime, "text/html; charset=UTF-8")).toBe(longHtml);
+    expect(mime).not.toContain(longHtml);
   });
 
   it("treats invalid_grant as a configuration failure without exposing Google payload secrets", async () => {
@@ -240,9 +284,25 @@ describe("gmail provider", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(EmailProviderError);
       expect((error as InstanceType<typeof EmailProviderError>).status).toBe(502);
+      expect((error as InstanceType<typeof EmailProviderError>).message).toBe("Gmail refused the send request. The email was not sent.");
       expectSafeError(error);
     }
     expectSafeLogs();
+  });
+
+  it("returns a sanitized rejection when Gmail returns 400", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "ya29.access" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "secret raw payload", errors: [{ reason: "invalidArgument" }] } }), { status: 400 }));
+
+    const { sendEmail, EmailProviderError } = await loadProvider();
+    await expect(sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" })).rejects.toMatchObject({
+      status: 502,
+      message: "Gmail rejected the message. The email was not sent.",
+    });
+    expectSafeLogs();
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).toContain("invalidArgument");
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("secret raw payload");
   });
 
   it("fails with a configuration error when Gmail env is missing", async () => {

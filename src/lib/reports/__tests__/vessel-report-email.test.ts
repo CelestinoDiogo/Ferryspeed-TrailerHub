@@ -8,6 +8,12 @@ const decodeRawMime = (raw: string) => {
   return Buffer.from(padded, "base64").toString("utf8");
 };
 
+const decodeMimeBody = (mime: string, contentType: string) => {
+  const start = mime.indexOf(`Content-Type: ${contentType}`);
+  const encoded = mime.slice(start).split("\r\n\r\n")[1]?.split("\r\n--")[0]?.replace(/\r\n/g, "") ?? "";
+  return Buffer.from(encoded, "base64").toString("utf8");
+};
+
 describe("vessel report email", () => {
   const fetchMock = vi.fn();
   const envKeys = [
@@ -70,11 +76,12 @@ describe("vessel report email", () => {
 
     const sendPayload = JSON.parse(fetchMock.mock.calls[1][1].body as string) as { raw: string };
     const mime = decodeRawMime(sendPayload.raw);
+    const html = decodeMimeBody(mime, "text/html; charset=UTF-8");
     expect(mime).toContain("Content-Type: text/html; charset=UTF-8");
-    expect(mime).toContain("Vessel Operations Report");
-    expect(mime).toContain("ISLANDER");
-    expect(mime).toContain("Expected trailers");
-    expect(mime).toContain(REPORT_FOOTER_LINE);
+    expect(html).toContain("Vessel Operations Report");
+    expect(html).toContain("ISLANDER");
+    expect(html).toContain("Expected trailers");
+    expect(html).toContain(REPORT_FOOTER_LINE);
     expect(mime).not.toContain("%PDF");
     expect(fetchMock.mock.calls[0][0]).toBe("https://oauth2.googleapis.com/token");
     expect(fetchMock.mock.calls[1][0]).toBe("https://gmail.googleapis.com/gmail/v1/users/me/messages/send");

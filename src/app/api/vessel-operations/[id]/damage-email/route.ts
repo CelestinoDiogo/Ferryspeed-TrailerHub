@@ -7,6 +7,8 @@ import {
   buildDamageReportHtml,
   buildDamageReportSubject,
   buildDamageReportText,
+  collectDamageReportAttachments,
+  DamageAttachmentError,
   selectDamageReportPhotos,
   type DamageReportFacts,
 } from "@/lib/reports/damage-report-email";
@@ -36,18 +38,6 @@ const draftSchema = z.object({
   vesselTrailerId: z.string().uuid(),
 });
 
-const extensionToMime: Record<string, string> = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-};
-
-const mimeFromPath = (pathValue: string) => {
-  const extension = pathValue.split(".").pop()?.toLowerCase() ?? "";
-  return extensionToMime[extension] ?? "application/octet-stream";
-};
-
 const loadDamageContext = async (
   supabase: ReturnType<typeof createAuthenticatedRouteSupabaseClient>,
   operationId: string,
@@ -76,7 +66,7 @@ const loadDamageContext = async (
       .eq("vessel_trailer_id", vesselTrailerId),
   ]);
 
-  if (operationResult.error || trailerResult.error || photosResult.error) {
+  if (operationResult.error || trailerResult.error || damageResult.error || photosResult.error) {
     throw new Error("Unable to load damage report data.");
   }
 
@@ -220,23 +210,38 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return Response.json({ error: "A damage email was already sent for this trailer. Confirm resend to send again.", alreadySent: true }, { status: 409 });
     }
 
-    const attachments = [];
-    for (const photo of photos) {
-      const storagePath = photo.storage_path;
-      if (!storagePath) {
-        continue;
-      }
+    let attachments;
+    try {
+      attachments = await collectDamageReportAttachments(photos, async (storagePath) => {
+        const downloaded = await supabase.storage.from(VESSEL_INSPECTION_PHOTO_BUCKET).download(storagePath);
+        if (downloaded.error || !downloaded.data) {
+          return null;
+        }
 
-      const downloaded = await supabase.storage.from(VESSEL_INSPECTION_PHOTO_BUCKET).download(storagePath);
-      if (downloaded.error || !downloaded.data) {
-        continue;
-      }
-
-      attachments.push({
-        filename: photo.file_name?.trim() || storagePath.split("/").pop() || "damage-photo.jpg",
-        contentType: mimeFromPath(storagePath),
-        content: new Uint8Array(await downloaded.data.arrayBuffer()),
+        return new Uint8Array(await downloaded.data.arrayBuffer());
       });
+    } catch (attachmentError) {
+      if (attachmentError instanceof DamageAttachmentError) {
+        await recordHistory(supabase, {
+          email_kind: "damage_report",
+          vessel_operation_id: parsedParams.id,
+          vessel_trailer_id: payload.vesselTrailerId,
+          trailer_number: trailer.trailer_number ?? "Unknown trailer",
+          subject: buildDamageReportSubject(facts),
+          recipients,
+          cc: [],
+          photo_ids: photos.map((photo) => photo.id),
+          delivery_status: "failed",
+          provider_message_id: null,
+          error_code: "provider",
+          sent_at: null,
+          sent_by: user.email ?? user.user_metadata?.full_name ?? user.id,
+        }).catch(() => undefined);
+
+        return Response.json({ error: attachmentError.message }, { status: 502 });
+      }
+
+      throw attachmentError;
     }
 
     const sendFacts = {
