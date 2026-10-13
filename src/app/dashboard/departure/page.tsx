@@ -723,8 +723,8 @@ export default function DeparturePage() {
   };
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(34,211,238,0.16),_transparent_32%),linear-gradient(135deg,_#020617_0%,_#0f172a_55%,_#111827_100%)] px-4 py-6 text-slate-100 sm:px-6 lg:px-8">
-      <div className="mx-auto flex max-w-6xl flex-col gap-6">
+    <main className="min-h-screen overflow-x-clip bg-[radial-gradient(circle_at_top_left,_rgba(34,211,238,0.16),_transparent_32%),linear-gradient(135deg,_#020617_0%,_#0f172a_55%,_#111827_100%)] px-4 py-6 text-slate-100 sm:px-6 lg:px-8">
+      <div className="mx-auto flex w-full min-w-0 max-w-[96rem] flex-col gap-6">
         <header className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 shadow-2xl shadow-black/20 backdrop-blur sm:p-6">
           <p className="text-sm font-semibold uppercase tracking-[0.3em] text-cyan-400">Ferryspeed TrailerHub</p>
           <h1 className="mt-2 text-2xl font-semibold sm:text-3xl">Departure</h1>
@@ -841,10 +841,12 @@ export default function DeparturePage() {
           </div>
         ) : null}
 
-        <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
-          <section className="rounded-3xl border border-white/10 bg-slate-900/70 p-4 shadow-lg shadow-black/20 backdrop-blur sm:p-5">
+        <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(22rem,0.72fr)]">
+          <section className="min-w-0 rounded-3xl border border-white/10 bg-slate-900/70 p-4 shadow-lg shadow-black/20 backdrop-blur sm:p-5">
             <OperationalActionBar
               moduleLabel="Departures"
+              filterLayout="wrap"
+              actionsLayout="stack"
               searchValue={search}
               onSearchChange={setSearch}
               searchPlaceholder="Search by trailer, container, customer, consignee or position"
@@ -854,6 +856,9 @@ export default function DeparturePage() {
               statusOptions={statusOptions}
               statusValue={statusFilter}
               onStatusChange={(value) => setStatusFilter(isAllFilterValue(value) ? "all" : normalizeOperationalStatus(value))}
+              customerOptions={[{ value: "all", label: "All" }, ...customerOptions.map((customer) => ({ value: customer, label: customer }))]}
+              customerValue={customerFilter}
+              onCustomerChange={setCustomerFilter}
               sortOptions={[
                 { value: "trailer_asc", label: "Trailer A-Z" },
                 { value: "trailer_desc", label: "Trailer Z-A" },
@@ -889,23 +894,6 @@ export default function DeparturePage() {
                   </button>
                 </>
               }
-              secondaryActions={
-                <label className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                  Customer
-                  <select
-                    value={customerFilter}
-                    onChange={(event) => setCustomerFilter(event.target.value)}
-                    className="mt-1.5 h-10 rounded-xl border border-white/10 bg-slate-950/85 px-3 text-sm text-slate-100"
-                  >
-                    <option value="all">All</option>
-                    {customerOptions.map((customer) => (
-                      <option key={customer} value={customer}>
-                        {customer}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              }
             />
 
             <div className="mt-4 space-y-3">
@@ -933,20 +921,20 @@ export default function DeparturePage() {
                   return (
                     <article
                       key={trailer.id}
-                      className={`w-full rounded-2xl border p-4 text-left transition ${
+                      className={`w-full min-w-0 rounded-2xl border p-4 text-left transition ${
                         selectedTrailerId === trailer.id
                           ? "border-cyan-400/50 bg-cyan-500/10"
                           : "border-white/10 bg-slate-950/80 hover:bg-slate-800"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
+                      <div className="flex min-w-0 items-start justify-between gap-3">
+                        <div className="min-w-0">
                           <button
                             type="button"
                             onClick={() => handleSelectTrailer(trailer.id)}
                             className="text-left"
                           >
-                            <p className="text-sm font-semibold text-white">{trailer.trailer_number ?? "Unnamed trailer"}</p>
+                            <p className="break-words text-sm font-semibold text-white">{trailer.trailer_number ?? "Unnamed trailer"}</p>
                           </button>
                           <p className="mt-1 text-sm text-slate-400">{trailer.customer ?? "No customer"}</p>
                           {exportLink ? (
@@ -955,7 +943,7 @@ export default function DeparturePage() {
                             </p>
                           ) : null}
                         </div>
-                        <span className="rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-200">
+                        <span className="shrink-0 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-200">
                           {trailer.load_status ?? "Unknown"}
                         </span>
                       </div>
@@ -1006,7 +994,7 @@ export default function DeparturePage() {
             </div>
           </section>
 
-          <section className="rounded-3xl border border-white/10 bg-slate-900/70 p-4 shadow-lg shadow-black/20 backdrop-blur sm:p-5">
+          <section className="min-w-0 rounded-3xl border border-white/10 bg-slate-900/70 p-4 shadow-lg shadow-black/20 backdrop-blur sm:p-5">
             <h2 className="text-lg font-semibold text-white">Confirm departure</h2>
             <p className="mt-2 text-sm text-slate-300">
               Select a trailer from the list to confirm its departure from the compound.
