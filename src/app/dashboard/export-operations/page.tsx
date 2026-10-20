@@ -17,6 +17,7 @@ import { ReportPrintLayout } from "@/components/print/report-print-layout";
 import { PrintSummary } from "@/components/print/print-summary";
 import { PrintTable } from "@/components/print/print-table";
 import { loadExportAllocationsForReport } from "@/lib/reports/report-data";
+import { chunkSearchIds } from "@/lib/search/dashboard-search-load";
 import { supabase } from "@/lib/supabase";
 import { createTrailerActivity } from "@/lib/trailer-activity";
 import { resolveAuditOperatorName } from "@/lib/trailer-audit-log";
@@ -642,16 +643,21 @@ function ExportOperationsPageContent() {
       let vesselOwnershipById = new Map<string, HistoricalOwnershipSnapshot>();
       let eventOwnershipByAllocationId = new Map<string, HistoricalOwnershipSnapshot>();
       if (trailerIds.length > 0) {
-        const { data: trailerRows, error: trailerLookupError } = await supabase
-          .from("trailers")
-          .select("id, trailer_source, external_company, is_local, trailer_number, source_vessel_operation_trailer_id")
-          .in("id", trailerIds);
+        const trailerRows = [];
+        for (const chunk of chunkSearchIds(trailerIds)) {
+          const { data, error: trailerLookupError } = await supabase
+            .from("trailers")
+            .select("id, trailer_source, external_company, is_local, trailer_number, source_vessel_operation_trailer_id")
+            .in("id", chunk);
 
-        if (trailerLookupError) {
-          throw new Error(trailerLookupError.message || "Unable to load trailer ownership data for export filters.");
+          if (trailerLookupError) {
+            throw new Error(trailerLookupError.message || "Unable to load trailer ownership data for export filters.");
+          }
+
+          trailerRows.push(...(data ?? []));
         }
 
-        trailerOwnershipById = new Map((trailerRows ?? []).map((row) => [
+        trailerOwnershipById = new Map(trailerRows.map((row) => [
           row.id,
           {
             trailer_source: row.trailer_source,
@@ -662,17 +668,34 @@ function ExportOperationsPageContent() {
           },
         ]));
 
-        const sourceIds = Array.from(new Set((trailerRows ?? []).map((row) => row.source_vessel_operation_trailer_id).filter((value): value is string => Boolean(value))));
-        const [{ data: sourceRows, error: sourceError }, { data: eventRows, error: eventError }] = await Promise.all([
-          sourceIds.length
-            ? supabase.from("vessel_operation_trailers").select("id, ownership_type, trailer_source, external_company").in("id", sourceIds)
-            : Promise.resolve({ data: [], error: null }),
-          supabase.from("trailer_events").select("trailer_id, event_type, new_value").in("trailer_id", trailerIds).eq("event_type", "export_allocation_created"),
-        ]);
-        if (sourceError) throw sourceError;
-        if (eventError) throw eventError;
-        vesselOwnershipById = new Map((sourceRows ?? []).map((row) => [row.id, row]));
-        eventOwnershipByAllocationId = new Map((eventRows ?? []).flatMap((row) => {
+        const sourceIds = Array.from(new Set(trailerRows.map((row) => row.source_vessel_operation_trailer_id).filter((value): value is string => Boolean(value))));
+        const sourceRows = [];
+        for (const chunk of chunkSearchIds(sourceIds)) {
+          const { data, error: sourceError } = await supabase
+            .from("vessel_operation_trailers")
+            .select("id, ownership_type, trailer_source, external_company")
+            .in("id", chunk);
+          if (sourceError) {
+            throw new Error(sourceError.message || "Unable to load trailer ownership data for export filters.");
+          }
+          sourceRows.push(...(data ?? []));
+        }
+
+        const eventRows = [];
+        for (const chunk of chunkSearchIds(trailerIds)) {
+          const { data, error: eventError } = await supabase
+            .from("trailer_events")
+            .select("trailer_id, event_type, new_value")
+            .in("trailer_id", chunk)
+            .eq("event_type", "export_allocation_created");
+          if (eventError) {
+            throw new Error(eventError.message || "Unable to load trailer ownership data for export filters.");
+          }
+          eventRows.push(...(data ?? []));
+        }
+
+        vesselOwnershipById = new Map(sourceRows.map((row) => [row.id, row]));
+        eventOwnershipByAllocationId = new Map(eventRows.flatMap((row) => {
           const value = row.new_value as { export_allocation_id?: string; source?: string } | null;
           if (!value?.export_allocation_id || (value.source !== "outsourced" && value.source !== "existing")) return [];
           return [[value.export_allocation_id, { trailer_source: value.source === "outsourced" ? "outsourced" : "unknown" }]];
