@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SuccessToast } from "@/components/common/success-toast";
+import { DAMAGE_EMAIL_NOTICE_PARAM, readDamageEmailNotice } from "@/lib/reports/damage-email-status";
 import { TrailerHistoryDrawer } from "@/components/trailers/trailer-history-drawer";
 import { PrintButton } from "@/components/print/print-button";
 import { PrintFilters } from "@/components/print/print-filters";
@@ -186,6 +187,8 @@ function VesselArrivalsPageContent() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [dismissedEmailNotice, setDismissedEmailNotice] = useState(false);
+  const navigatedEmailWarning = dismissedEmailNotice ? null : readDamageEmailNotice(searchParams.get(DAMAGE_EMAIL_NOTICE_PARAM));
   const [isSavingOperationalNotes, setIsSavingOperationalNotes] = useState(false);
   const [selectedReceptionIds, setSelectedReceptionIds] = useState<string[]>([]);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
@@ -689,6 +692,14 @@ function VesselArrivalsPageContent() {
         ) : null}
 
         {error ? <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</div> : null}
+        {navigatedEmailWarning ? (
+          <div role="status" className="flex items-start justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+            <p>{navigatedEmailWarning}</p>
+            <button type="button" onClick={() => setDismissedEmailNotice(true)} className="rounded-lg border border-amber-200/40 px-2 py-1 text-xs font-semibold text-amber-50">
+              Close
+            </button>
+          </div>
+        ) : null}
         {success ? <SuccessToast message={success} onClose={() => setSuccess(null)} /> : null}
         {bulkResult ? (
           <div className="rounded-3xl border border-white/10 bg-slate-900/70 p-4 text-sm text-slate-100">

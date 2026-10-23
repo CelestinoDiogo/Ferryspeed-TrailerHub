@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { AddVesselTrailerForm } from "./components/add-vessel-trailer-form";
 import { BulkAddVesselTrailers } from "./components/bulk-add-vessel-trailers";
@@ -11,12 +11,16 @@ import { VesselOperationHeader } from "./components/vessel-operation-header";
 import { VesselOperationSummary } from "./components/vessel-operation-summary";
 import { VesselTrailerList } from "./components/vessel-trailer-list";
 import { SuccessToast } from "@/components/common/success-toast";
+import { DAMAGE_EMAIL_NOTICE_PARAM, readDamageEmailNotice } from "@/lib/reports/damage-email-status";
 import { useVesselOperation } from "./hooks/use-vessel-operation";
 import { useVesselReception } from "./hooks/use-vessel-reception";
 
 function VesselOperationDetailsPageContent() {
   const params = useParams();
+  const searchParams = useSearchParams();
   const operationId = typeof params?.id === "string" ? params.id : "";
+  const [dismissedEmailNotice, setDismissedEmailNotice] = useState(false);
+  const navigatedEmailWarning = dismissedEmailNotice ? null : readDamageEmailNotice(searchParams.get(DAMAGE_EMAIL_NOTICE_PARAM));
 
   const {
     operation,
@@ -35,7 +39,9 @@ function VesselOperationDetailsPageContent() {
     actioningTrailerId,
     error,
     success,
+    emailWarning,
     dismissSuccess,
+    dismissEmailWarning,
     formState,
     bulkText,
     setBulkText,
@@ -87,6 +93,21 @@ function VesselOperationDetailsPageContent() {
         <VesselOperationHeader operation={operation} workflowStep={workflowStep} />
 
         {error ? <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</div> : null}
+        {emailWarning || navigatedEmailWarning ? (
+          <div role="status" className="flex items-start justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+            <p>{emailWarning ?? navigatedEmailWarning}</p>
+            <button
+              type="button"
+              onClick={() => {
+                dismissEmailWarning();
+                setDismissedEmailNotice(true);
+              }}
+              className="rounded-lg border border-amber-200/40 px-2 py-1 text-xs font-semibold text-amber-50"
+            >
+              Close
+            </button>
+          </div>
+        ) : null}
         {success ? <SuccessToast message={success} onClose={dismissSuccess} /> : null}
         {receptionNotice ? <SuccessToast message={receptionNotice} onClose={() => setReceptionNotice(null)} /> : null}
 

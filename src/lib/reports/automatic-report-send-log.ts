@@ -49,3 +49,79 @@ export const decideScheduledSend = (existing: ScheduledSendClaim | null): "claim
 
   return "skip";
 };
+
+export type FailedClaimRetryDecision = "reclaim" | "skip";
+
+export type FailedClaimRetryInput = {
+  status: AutomaticReportSendStatus | null;
+  providerMessageId: string | null;
+  historyHasSent: boolean;
+};
+
+/**
+ * A failed scheduled row may be reclaimed only when Gmail has no recorded
+ * acceptance. Claimed and sent rows stay untouched. This decision does not
+ * send mail. Applying it requires one database transaction that locks the
+ * send-log row and checks operational_email_send_history together.
+ * Application code must not send from this decision alone, and must not scan
+ * old failures into a bulk replay.
+ */
+export const damageEmailTrailerLockKey = (vesselTrailerId: string) => `damage-email:${vesselTrailerId.trim().toLowerCase()}`;
+
+/**
+ * Manual Damage Email does not update automatic_report_send_log. A future
+ * reclaim and the manual send must both take
+ * pg_advisory_xact_lock(hashtextextended(damageEmailTrailerLockKey(id), 0))
+ * before reading operational_email_send_history or changing the scheduled row.
+ * Without that shared lock, a manual send can record Gmail acceptance while
+ * reclaim still updates the failed claim.
+ */
+export const decideFailedClaimRetry = (input: FailedClaimRetryInput): FailedClaimRetryDecision => {
+  if (input.historyHasSent) {
+    return "skip";
+  }
+
+  if (input.providerMessageId?.trim()) {
+    return "skip";
+  }
+
+  if (input.status !== "failed") {
+    return "skip";
+  }
+
+  return "reclaim";
+};
+
+export type ReclaimableClaimRow = {
+  status: AutomaticReportSendStatus;
+  providerMessageId: string | null;
+  errorCode: string | null;
+};
+
+/**
+ * Model of the conditional update `status = claimed WHERE status = failed
+ * AND provider_message_id IS NULL`. The original error code stays on the row.
+ * A second caller sees `claimed` and skips. This does not contact Gmail.
+ */
+export const reclaimFailedClaimRow = (
+  row: ReclaimableClaimRow,
+  historyHasSent: boolean,
+): { row: ReclaimableClaimRow; decision: FailedClaimRetryDecision } => {
+  const decision = decideFailedClaimRetry({
+    status: row.status,
+    providerMessageId: row.providerMessageId,
+    historyHasSent,
+  });
+
+  if (decision !== "reclaim") {
+    return { row, decision: "skip" };
+  }
+
+  return {
+    decision: "reclaim",
+    row: {
+      ...row,
+      status: "claimed",
+    },
+  };
+};

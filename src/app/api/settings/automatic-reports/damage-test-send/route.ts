@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EmailProviderError, sendEmail } from "@/lib/email/gmail-provider";
+import { EmailProviderError, sendEmail, toPublicEmailErrorCode } from "@/lib/email/gmail-provider";
 import { bootstrapCurrentUserRole, RbacPermissionError, requireRbacPermission } from "@/lib/rbac/route";
 import { DamageReportLogError, recordDamageReportTestSend } from "@/lib/reports/automatic-damage-report";
 import { createTestOccurrenceKey } from "@/lib/reports/automatic-report-send-log";
@@ -73,7 +73,7 @@ export async function POST(request: Request) {
         occurrenceKey,
         status: "failed",
         providerMessageId: null,
-        errorCode: sendError instanceof EmailProviderError ? sendError.kind : "provider",
+        errorCode: toPublicEmailErrorCode(sendError),
         existingId: claimed.id,
       }).catch(() => undefined);
       throw sendError;

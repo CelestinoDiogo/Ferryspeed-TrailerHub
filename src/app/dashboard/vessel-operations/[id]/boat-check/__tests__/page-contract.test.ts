@@ -29,7 +29,7 @@ describe("Vessel boat-check Checks queue contract", () => {
     expect(inspectionPage).toContain("vessel_inspection_temperatures");
     expect(inspectionPage).toContain("vessel_inspection_damages");
     expect(inspectionPage).toContain("loadInspectionPhotoRows(vesselTrailerId)");
-    expect(inspectionPage).toContain("router.replace(returnTo)");
+    expect(inspectionPage).toContain("router.replace(appendDamageEmailNotice(returnTo, emailStatus))");
     expect(inspectionPage).toContain("href={returnTo}");
     expect(inspectionPage).toContain("getVesselInspectionNavigationTrailers");
     expect(inspectionPage).toContain(".eq(\"vessel_operation_id\", operationId)");

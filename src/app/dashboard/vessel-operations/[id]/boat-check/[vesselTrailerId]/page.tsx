@@ -50,6 +50,7 @@ import {
   persistVesselInspectionDamage,
 } from "@/lib/operations/persist-inspection-damage";
 import { createTrailerActivity } from "@/lib/trailer-activity";
+import { appendDamageEmailNotice } from "@/lib/reports/damage-email-status";
 import { requestAutomaticDamageReport } from "@/lib/reports/request-automatic-damage-report";
 
 type PhotoView = VesselInspectionPhotoRecord & { previewUrl?: string | null };
@@ -915,17 +916,17 @@ function VesselInspectionPageContent() {
         }
       }
 
-      if (hasDamage) {
-        await requestAutomaticDamageReport({
-          operationId: operation.id,
-          vesselTrailerId: trailer.id,
-        });
-      }
+      const emailStatus = hasDamage
+        ? await requestAutomaticDamageReport({
+            operationId: operation.id,
+            vesselTrailerId: trailer.id,
+          })
+        : "not_attempted";
 
       await loadInspection();
 
       setSuccess("Inspection saved successfully.");
-      router.replace(returnTo);
+      router.replace(appendDamageEmailNotice(returnTo, emailStatus));
     } catch (saveErr) {
       console.error("Unable to save inspection:", saveErr);
       logVesselSupabaseError("Unable to save inspection", asSupabaseErrorLike(saveErr));

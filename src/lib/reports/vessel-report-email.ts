@@ -3,8 +3,14 @@ import { REPORT_FOOTER_LINE } from "@/lib/print/report-branding";
 import { EmailProviderError, sendEmail } from "@/lib/email/gmail-provider";
 
 export class VesselReportEmailError extends EmailProviderError {
-  constructor(message: string, status: number, kind: "configuration" | "invalid_request" | "provider") {
-    super(message, status, kind);
+  constructor(
+    message: string,
+    status: number,
+    kind: "configuration" | "invalid_request" | "provider",
+    code: EmailProviderError["code"],
+    submission: EmailProviderError["submission"] = "not_submitted",
+  ) {
+    super(message, status, kind, code, submission);
     this.name = "VesselReportEmailError";
   }
 }
@@ -157,7 +163,7 @@ export async function sendVesselReportEmail(input: SendVesselReportEmailInput) {
     };
   } catch (error) {
     if (error instanceof EmailProviderError) {
-      throw new VesselReportEmailError(error.message, error.status, error.kind);
+      throw new VesselReportEmailError(error.message, error.status, error.kind, error.code, error.submission);
     }
 
     throw error;

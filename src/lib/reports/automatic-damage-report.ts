@@ -2,7 +2,8 @@ import "server-only";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
-import { EmailProviderError, sendEmail, type SendEmailInput } from "@/lib/email/gmail-provider";
+import { isSafeEmailErrorCode, isUncertainEmailSubmission, sendEmail, toPublicEmailErrorCode, type SendEmailInput } from "@/lib/email/gmail-provider";
+import { appendInspectionEmailWarning } from "@/lib/reports/damage-email-status";
 import {
   DAMAGE_REPORT_REPORT_KEY,
   damageReportOccurrenceKey,
@@ -25,15 +26,7 @@ import {
 import { VESSEL_INSPECTION_PHOTO_BUCKET } from "@/lib/vessel-inspection-photos";
 import { formatVesselDateTime } from "@/lib/vessel-operations";
 
-const SAFE_ERROR_CODES = new Set(["configuration", "invalid_request", "provider", "claim_failed"]);
-
-export const toSafeDamageReportErrorCode = (error: unknown) => {
-  if (error instanceof EmailProviderError && SAFE_ERROR_CODES.has(error.kind)) {
-    return error.kind;
-  }
-
-  return "provider";
-};
+export const toSafeDamageReportErrorCode = (error: unknown) => toPublicEmailErrorCode(error);
 
 export class DamageReportLogError extends Error {
   status: number;
@@ -88,6 +81,7 @@ export type AutomaticDamageReportStore = {
   findScheduledClaim: (occurrenceKey: string) => Promise<ScheduledSendClaim | null>;
   claimScheduled: (occurrenceKey: string) => Promise<{ ok: true; id: string } | { ok: false; conflict: boolean }>;
   markSent: (id: string, providerMessageId: string | null) => Promise<void>;
+  preserveAcceptedProviderId: (id: string, providerMessageId: string) => Promise<void>;
   markFailed: (id: string, errorCode: string) => Promise<void>;
   loadContext: (input: { vesselOperationId: string; vesselTrailerId: string }) => Promise<DamageReportLoadedContext | null>;
   downloadAttachment: (storagePath: string) => Promise<Uint8Array | null>;
@@ -104,6 +98,8 @@ export type AutomaticDamageReportOutcome =
   | { outcome: "disabled" }
   | { outcome: "skipped"; reason: "not_completed" | "no_damage" | "missing" | "already_recorded" | "invalid_trailer" }
   | { outcome: "sent"; providerMessageId: string | null }
+  | { outcome: "accepted_unconfirmed"; providerMessageId: string | null }
+  | { outcome: "unconfirmed" }
   | { outcome: "failed"; errorCode: string };
 
 type SendResult = {
@@ -223,12 +219,28 @@ export const createAutomaticDamageReportStore = (client: SupabaseClient<Database
       throw new Error("Unable to record the automatic damage report as sent.");
     }
   },
+  async preserveAcceptedProviderId(id, providerMessageId) {
+    const { error } = await client
+      .from("automatic_report_send_log")
+      .update({
+        provider_message_id: providerMessageId,
+      })
+      .eq("id", id)
+      .eq("status", "claimed")
+      .eq("report_key", DAMAGE_REPORT_REPORT_KEY)
+      .eq("send_kind", "scheduled")
+      .is("provider_message_id", null);
+
+    if (error) {
+      throw new Error("Unable to preserve the Gmail acceptance id.");
+    }
+  },
   async markFailed(id, errorCode) {
     const { error } = await client
       .from("automatic_report_send_log")
       .update({
         status: "failed",
-        error_code: SAFE_ERROR_CODES.has(errorCode) ? errorCode : "provider",
+        error_code: isSafeEmailErrorCode(errorCode) ? errorCode : "provider",
         provider_message_id: null,
         sent_at: null,
       })
@@ -328,7 +340,7 @@ const recordFailure = async (
   history: Omit<DamageHistoryInsert, "delivery_status" | "provider_message_id" | "error_code" | "sent_at">,
   errorCode: string,
 ) => {
-  const safeCode = SAFE_ERROR_CODES.has(errorCode) ? errorCode : "provider";
+  const safeCode = isSafeEmailErrorCode(errorCode) ? errorCode : "provider";
   await store.markFailed(claimId, safeCode).catch(() => undefined);
   await store.insertHistory({
     ...history,
@@ -362,7 +374,7 @@ export async function dispatchAutomaticDamageReport(
 
   const store = resolved.createStore();
   if (!store) {
-    return { outcome: "failed", errorCode: "configuration" };
+    return { outcome: "failed", errorCode: "missing_service_client" };
   }
 
   try {
@@ -428,8 +440,12 @@ export async function dispatchAutomaticDamageReport(
       sent_by: input.sentBy,
     };
 
-    if (!config.gmailConfigured || config.recipientsError || config.recipients.length === 0) {
-      return recordFailure(store, claim.id, historyBase, "configuration");
+    if (!config.gmailConfigured) {
+      return recordFailure(store, claim.id, historyBase, "missing_gmail_env");
+    }
+
+    if (config.recipientFailureCode || config.recipients.length === 0) {
+      return recordFailure(store, claim.id, historyBase, "invalid_recipient");
     }
 
     let attachments;
@@ -443,31 +459,47 @@ export async function dispatchAutomaticDamageReport(
       throw attachmentError;
     }
 
+    let accepted: SendResult;
     try {
-      const result = await resolved.send({
+      accepted = await resolved.send({
         to: config.recipients,
         subject,
         text: buildDamageReportText(facts),
         html: buildDamageReportHtml(facts),
         attachments,
       });
-
-      await store.markSent(claim.id, result.providerMessageId);
-      await store.insertHistory({
-        ...historyBase,
-        subject: result.subject,
-        recipients: result.recipients,
-        cc: result.cc,
-        delivery_status: "sent",
-        provider_message_id: result.providerMessageId,
-        error_code: null,
-        sent_at: new Date().toISOString(),
-      }).catch(() => undefined);
-
-      return { outcome: "sent", providerMessageId: result.providerMessageId };
     } catch (sendError) {
+      if (isUncertainEmailSubmission(sendError)) {
+        return { outcome: "unconfirmed" };
+      }
+
       return recordFailure(store, claim.id, historyBase, toSafeDamageReportErrorCode(sendError));
     }
+
+    const acceptedHistory = {
+      ...historyBase,
+      subject,
+      recipients: accepted.recipients,
+      cc: accepted.cc,
+      delivery_status: "sent" as const,
+      provider_message_id: accepted.providerMessageId,
+      error_code: null,
+      sent_at: new Date().toISOString(),
+    };
+
+    try {
+      await store.markSent(claim.id, accepted.providerMessageId);
+    } catch {
+      if (accepted.providerMessageId) {
+        await store.preserveAcceptedProviderId(claim.id, accepted.providerMessageId).catch(() => undefined);
+      }
+
+      await store.insertHistory(acceptedHistory).catch(() => undefined);
+      return { outcome: "accepted_unconfirmed", providerMessageId: accepted.providerMessageId };
+    }
+
+    await store.insertHistory(acceptedHistory).catch(() => undefined);
+    return { outcome: "sent", providerMessageId: accepted.providerMessageId };
   } catch {
     return { outcome: "failed", errorCode: "provider" };
   }
@@ -483,15 +515,23 @@ export async function deliverAutomaticDamageReportAfterCompletion<T extends { ok
   }
 
   try {
-    await dispatch({
+    const emailResult = await dispatch({
       vesselOperationId: input.vesselOperationId,
       vesselTrailerId: input.vesselTrailerId,
       sentBy: input.sentBy,
     });
+    if (emailResult.outcome === "failed") {
+      return appendInspectionEmailWarning(inspectionResult, "not_sent");
+    }
+
+    if (emailResult.outcome === "unconfirmed" || emailResult.outcome === "accepted_unconfirmed") {
+      return appendInspectionEmailWarning(inspectionResult, emailResult.outcome);
+    }
   } catch (error) {
-    console.error("Automatic damage report failed without changing the inspection.", {
+    console.error("Automatic damage report outcome could not be confirmed. The inspection remains saved.", {
       errorCode: toSafeDamageReportErrorCode(error),
     });
+    return appendInspectionEmailWarning(inspectionResult, "unconfirmed");
   }
 
   return inspectionResult;

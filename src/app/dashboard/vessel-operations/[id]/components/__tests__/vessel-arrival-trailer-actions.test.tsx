@@ -132,7 +132,7 @@ describe("VesselArrivalTrailerActions", () => {
     expect(arrivalsPage).not.toContain(") : canConfirmReception ?");
     expect(arrivalsPage).not.toContain("canOpenInspection");
 
-    expect(boatCheckPage).toContain("router.replace(returnTo)");
+    expect(boatCheckPage).toContain("router.replace(appendDamageEmailNotice(returnTo, emailStatus))");
     expect(boatCheckPage).toContain('href={returnTo}');
     expect(boatCheckPage).toContain("getVesselInspectionNavigationTrailers");
     expect(boatCheckPage).toContain(".eq(\"vessel_operation_id\", operationId)");

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { draftDamageEmailWording, OpenAiClientError } from "@/lib/ai/openai-client";
-import { EmailProviderError, getDamageReportRecipient, isGmailConfigured, sendEmail } from "@/lib/email/gmail-provider";
+import { EmailProviderError, getDamageReportRecipient, isGmailConfigured, isUncertainEmailSubmission, sendEmail, toPublicEmailErrorCode } from "@/lib/email/gmail-provider";
 import { bootstrapCurrentUserRole, RbacPermissionError, requireRbacPermission } from "@/lib/rbac/route";
 import {
   assertPhotoStoragePathOwnership,
@@ -77,7 +77,7 @@ const loadDamageContext = async (
   const trailer = trailerResult.data;
   const damage = damageResult.data;
   if (!trailer.has_damage && !damage) {
-    throw new EmailProviderError("This trailer has no recorded damage to send.", 409, "invalid_request");
+    throw new EmailProviderError("This trailer has no recorded damage to send.", 409, "invalid_request", "no_damage");
   }
 
   const photos = selectDamageReportPhotos({
@@ -283,6 +283,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         providerMessageId: result.providerMessageId,
       });
     } catch (sendError) {
+      if (isUncertainEmailSubmission(sendError)) {
+        throw sendError;
+      }
+
       await recordHistory(supabase, {
         email_kind: "damage_report",
         vessel_operation_id: parsedParams.id,
@@ -294,7 +298,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         photo_ids: photos.map((photo) => photo.id),
         delivery_status: "failed",
         provider_message_id: null,
-        error_code: sendError instanceof EmailProviderError ? sendError.kind : "provider",
+        error_code: toPublicEmailErrorCode(sendError),
         sent_at: null,
         sent_by: sentBy,
       }).catch(() => undefined);

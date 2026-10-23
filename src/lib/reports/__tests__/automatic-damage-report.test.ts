@@ -13,18 +13,20 @@ import {
   type DamageHistoryInsert,
   type DamageReportLoadedContext,
 } from "@/lib/reports/automatic-damage-report";
-import { createTestOccurrenceKey, damageReportOccurrenceKey, decideScheduledSend } from "@/lib/reports/automatic-report-send-log";
-import { readDamageReportAutoConfig } from "@/lib/reports/damage-report-auto-config";
+import { createTestOccurrenceKey, damageReportOccurrenceKey, decideFailedClaimRetry, decideScheduledSend, reclaimFailedClaimRow } from "@/lib/reports/automatic-report-send-log";
+import { INSPECTION_SAVED_EMAIL_NOT_SENT, INSPECTION_SAVED_EMAIL_UNCONFIRMED, INSPECTION_SAVED_GMAIL_ACCEPTED_UNRECORDED, appendDamageEmailNotice, readDamageEmailNotice } from "@/lib/reports/damage-email-status";
+import { readDamageReportAutoConfig, type DamageReportAutoConfig } from "@/lib/reports/damage-report-auto-config";
 import { buildDamageReportTestMessage, selectCurrentDamageRow } from "@/lib/reports/damage-report-email";
 
 const operationId = "11111111-1111-4111-8111-111111111111";
 const vesselTrailerId = "22222222-2222-4222-8222-222222222222";
 const photoPrefix = `vessel-inspections/${operationId}/${vesselTrailerId}`;
 
-const enabledConfig = {
+const enabledConfig: DamageReportAutoConfig = {
   enabled: true,
   recipients: ["claims@example.com"],
   recipientsError: null,
+  recipientFailureCode: null,
   gmailConfigured: true,
 };
 
@@ -88,11 +90,12 @@ const damageContext = (): DamageReportLoadedContext => ({
 
 const createHarness = (options?: {
   context?: DamageReportLoadedContext | null;
-  config?: typeof enabledConfig;
+  config?: DamageReportAutoConfig;
   failSend?: boolean;
   failAttachment?: boolean;
+  failMarkSent?: boolean;
 }) => {
-  const claims = new Map<string, { id: string; status: "claimed" | "sent" | "failed"; errorCode: string | null }>();
+  const claims = new Map<string, { id: string; status: "claimed" | "sent" | "failed"; errorCode: string | null; providerMessageId: string | null }>();
   const history: DamageHistoryInsert[] = [];
   const store: AutomaticDamageReportStore = {
     async findScheduledClaim(occurrenceKey) {
@@ -114,20 +117,31 @@ const createHarness = (options?: {
       }
 
       const id = `claim-${claims.size + 1}`;
-      claims.set(occurrenceKey, { id, status: "claimed", errorCode: null });
+      claims.set(occurrenceKey, { id, status: "claimed", errorCode: null, providerMessageId: null });
       return { ok: true, id };
     },
     async markSent(id, providerMessageId) {
+      if (options?.failMarkSent) {
+        throw new Error("Unable to record the automatic damage report as sent.");
+      }
+
       for (const [key, row] of claims) {
         if (row.id === id) {
-          claims.set(key, { ...row, status: "sent", errorCode: providerMessageId ? null : null });
+          claims.set(key, { ...row, status: "sent", errorCode: null, providerMessageId });
+        }
+      }
+    },
+    async preserveAcceptedProviderId(id, providerMessageId) {
+      for (const [key, row] of claims) {
+        if (row.id === id && row.status === "claimed" && !row.providerMessageId) {
+          claims.set(key, { ...row, providerMessageId });
         }
       }
     },
     async markFailed(id, errorCode) {
       for (const [key, row] of claims) {
         if (row.id === id) {
-          claims.set(key, { ...row, status: "failed", errorCode });
+          claims.set(key, { ...row, status: "failed", errorCode, providerMessageId: null });
         }
       }
     },
@@ -148,7 +162,7 @@ const createHarness = (options?: {
 
   const send = vi.fn(async (input: SendEmailInput) => {
     if (options?.failSend) {
-      throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider");
+      throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider", "provider");
     }
 
     return {
@@ -272,8 +286,9 @@ describe("automatic damage report dispatch", () => {
       dispatch,
     );
 
-    expect(result).toEqual(inspection);
     expect(result.ok).toBe(true);
+    expect(result.message).toContain("inspection completed");
+    expect(result.message).toContain(INSPECTION_SAVED_EMAIL_NOT_SENT);
     const first = await dispatch.mock.results[0]?.value;
     expect(first).toEqual({ outcome: "failed", errorCode: "provider" });
     expect(harness.history[0]?.delivery_status).toBe("failed");
@@ -307,7 +322,11 @@ describe("automatic damage report dispatch", () => {
       },
     );
 
-    expect(result).toBe(inspection);
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("saved");
+    expect(result.message).toContain(INSPECTION_SAVED_EMAIL_UNCONFIRMED);
+    expect(result.message).not.toContain("was not sent");
+    expect(result.message).not.toContain("refresh token");
   });
 
   it("attaches persisted damage photos and still sends when none are stored", async () => {
@@ -357,6 +376,8 @@ describe("automatic damage report dispatch", () => {
     expect(post).toContain("payload.resend");
     expect(post).toContain("Confirm resend to send again");
     expect(post).not.toContain("dispatchAutomaticDamageReport");
+    expect(post).not.toContain("automatic_report_send_log");
+    expect(post).toContain("isUncertainEmailSubmission");
     expect(automatic).toContain('email_kind: "damage_report"');
     expect(automatic).not.toContain("openai");
     expect(automatic).not.toContain("draftDamageEmailWording");
@@ -368,6 +389,7 @@ describe("automatic damage report dispatch", () => {
     const confirmStart = mobile.indexOf("const runConfirmDeparture");
     expect(mobile.slice(progressStart, completeStart)).not.toContain("deliverAutomaticDamageReportAfterCompletion");
     const completion = mobile.slice(completeStart, confirmStart);
+    expect(completion.indexOf("inspection already completed")).toBeLessThan(completion.indexOf("persistInspection"));
     expect(completion.indexOf("persistInspection")).toBeLessThan(completion.indexOf("deliverAutomaticDamageReportAfterCompletion"));
     expect(completion).toContain("complete: true");
 
@@ -381,6 +403,18 @@ describe("automatic damage report dispatch", () => {
     const vesselSave = vesselHook.slice(vesselSaveStart);
     expect(vesselSave.indexOf("inspection_completed_at: nowIso")).toBeLessThan(vesselSave.indexOf("await requestAutomaticDamageReport"));
     expect(vesselSave.indexOf("await requestAutomaticDamageReport")).toBeLessThan(vesselSave.indexOf("Boat check saved"));
+    expect(saveSlice).toContain("appendDamageEmailNotice(returnTo, emailStatus)");
+    expect(saveSlice).toContain("router.replace(appendDamageEmailNotice(returnTo, emailStatus))");
+    expect(saveSlice).toContain("Inspection saved successfully.");
+    expect(saveSlice).toContain("if (!wasInspectionCompleted");
+    expect(saveSlice).not.toContain("setEmailWarning");
+    expect(boatCheck).toContain("Next Trailer");
+    expect(boatCheck).toContain("Back");
+    expect(vesselSave).toContain("inspectionEmailWarning");
+    expect(INSPECTION_SAVED_EMAIL_NOT_SENT).toBe("Inspection saved. The damage report email was not sent.");
+    const destination = appendDamageEmailNotice("/dashboard/vessel-operations/op-1/arrivals?status=arrived", "not_sent");
+    expect(destination).toContain("status=arrived");
+    expect(readDamageEmailNotice(new URL(`http://local${destination}`).searchParams.get("damageEmailNotice"))).toBe(INSPECTION_SAVED_EMAIL_NOT_SENT);
   });
 
   it("refuses to log a test send on a real vessel-trailer occurrence key", async () => {
@@ -398,5 +432,110 @@ describe("automatic damage report dispatch", () => {
     expect(message.subject.startsWith("[TEST]")).toBe(true);
     expect(message.text).toContain("THIS IS A TEST EMAIL");
     expect(message.html).toContain("THIS IS A TEST EMAIL");
+  });
+
+  it("records a missing Gmail configuration without calling Gmail", async () => {
+    const harness = createHarness({
+      config: { ...enabledConfig, gmailConfigured: false },
+    });
+    const result = await harness.dispatch();
+    expect(result).toEqual({ outcome: "failed", errorCode: "missing_gmail_env" });
+    expect(harness.send).not.toHaveBeenCalled();
+    expect(harness.history[0]?.error_code).toBe("missing_gmail_env");
+    expect([...harness.claims.values()][0]?.status).toBe("failed");
+  });
+
+  it("records an invalid recipient without calling Gmail", async () => {
+    const harness = createHarness({
+      config: { ...enabledConfig, recipients: [], recipientFailureCode: "invalid_recipient", recipientsError: "One or more recipient email addresses are invalid." },
+    });
+    const result = await harness.dispatch();
+    expect(result).toEqual({ outcome: "failed", errorCode: "invalid_recipient" });
+    expect(harness.send).not.toHaveBeenCalled();
+    expect(harness.history[0]?.error_code).toBe("invalid_recipient");
+  });
+
+  it("records an OAuth invalid_grant failure and does not mark the email sent", async () => {
+    const harness = createHarness();
+    harness.send.mockRejectedValueOnce(new EmailProviderError("Email delivery is not configured yet.", 412, "configuration", "oauth_invalid_grant"));
+    const result = await harness.dispatch();
+    expect(result).toEqual({ outcome: "failed", errorCode: "oauth_invalid_grant" });
+    expect(harness.history[0]?.delivery_status).toBe("failed");
+    expect(harness.history[0]?.provider_message_id).toBeNull();
+    expect([...harness.claims.values()][0]?.errorCode).toBe("oauth_invalid_grant");
+  });
+
+  it("records oversized attachments as invalid_request detail and keeps the original failure on a skipped retry", async () => {
+    const harness = createHarness();
+    harness.send.mockRejectedValueOnce(new EmailProviderError("Damage photos are too large to send by email.", 413, "invalid_request", "attachments_too_large"));
+    const failed = await harness.dispatch();
+    expect(failed).toEqual({ outcome: "failed", errorCode: "attachments_too_large" });
+    const retry = await harness.dispatch();
+    expect(retry).toEqual({ outcome: "skipped", reason: "already_recorded" });
+    expect(harness.send).toHaveBeenCalledTimes(1);
+    expect(decideFailedClaimRetry({ status: "failed", providerMessageId: null, historyHasSent: false })).toBe("reclaim");
+    expect(decideScheduledSend({
+      reportKey: "damage_report",
+      occurrenceKey: damageReportOccurrenceKey(vesselTrailerId),
+      sendKind: "scheduled",
+      status: "failed",
+    })).toBe("skip");
+  });
+
+  it("keeps a Gmail acceptance when the sent status update fails and does not allow a retry", async () => {
+    const harness = createHarness({ failMarkSent: true });
+    harness.send.mockResolvedValueOnce({
+      providerMessageId: "gmail-accepted",
+      recipients: ["claims@example.com"],
+      cc: [],
+      subject: "Damage Report — DDF14 — ISLANDER",
+    });
+    const inspection = { ok: true, message: "DDF14 inspection completed." };
+    const result = await deliverAutomaticDamageReportAfterCompletion(
+      inspection,
+      {
+        complete: true,
+        hasDamage: true,
+        vesselOperationId: operationId,
+        vesselTrailerId,
+        sentBy: "Inspector",
+      },
+      () => harness.dispatch(),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain(INSPECTION_SAVED_GMAIL_ACCEPTED_UNRECORDED);
+    expect(result.message).not.toContain("was not sent");
+    expect(result.message).not.toContain("inbox");
+    const claim = [...harness.claims.values()][0];
+    expect(claim?.status).toBe("claimed");
+    expect(claim?.providerMessageId).toBe("gmail-accepted");
+    expect(harness.history[0]?.delivery_status).toBe("sent");
+    expect(harness.history[0]?.provider_message_id).toBe("gmail-accepted");
+    expect(decideFailedClaimRetry({
+      status: claim?.status ?? null,
+      providerMessageId: claim?.providerMessageId ?? null,
+      historyHasSent: true,
+    })).toBe("skip");
+    const retry = await harness.dispatch();
+    expect(retry).toEqual({ outcome: "skipped", reason: "already_recorded" });
+    expect(harness.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves an uncertain Gmail submission claimed so it cannot be retried", async () => {
+    const harness = createHarness();
+    harness.send.mockRejectedValueOnce(
+      new EmailProviderError("The email outcome could not be confirmed. Please check before trying again.", 502, "provider", "provider", "uncertain"),
+    );
+    const failed = await harness.dispatch();
+    expect(failed).toEqual({ outcome: "unconfirmed" });
+    const claim = [...harness.claims.values()][0];
+    expect(claim?.status).toBe("claimed");
+    expect(claim?.providerMessageId).toBeNull();
+    expect(harness.history).toHaveLength(0);
+    expect(decideFailedClaimRetry({ status: "claimed", providerMessageId: null, historyHasSent: false })).toBe("skip");
+    const retry = await harness.dispatch();
+    expect(retry).toEqual({ outcome: "skipped", reason: "already_recorded" });
+    expect(harness.send).toHaveBeenCalledTimes(1);
   });
 });

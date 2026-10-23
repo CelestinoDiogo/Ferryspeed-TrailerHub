@@ -32,7 +32,7 @@ export const isDamageAssociatedPhotoCategory = (category?: string | null) => {
     return false;
   }
 
-  return normalized === "damage" || normalized === "inspection" || normalized === "general" || normalized === "other" || normalized === "";
+  return normalized === "damage" || normalized === "inspection" || normalized === "general" || normalized === "other" || normalized === "boat check" || normalized === "";
 };
 
 export const selectDamageReportPhotos = (input: {

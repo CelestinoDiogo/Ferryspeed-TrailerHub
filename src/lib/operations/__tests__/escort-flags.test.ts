@@ -59,11 +59,16 @@ describe("escort operational flags", () => {
   it("reuses existing planned/actual escort fields without adding driver entities", () => {
     const exportNewPage = readFileSync(new URL("../../../app/dashboard/export-operations/new/page.tsx", import.meta.url), "utf8");
     const exportDetailPage = readFileSync(new URL("../../../app/dashboard/export-operations/[id]/page.tsx", import.meta.url), "utf8");
+    const createRoute = readFileSync(new URL("../../../app/api/export-allocations/create/route.ts", import.meta.url), "utf8");
+    const createHelper = readFileSync(new URL("../create-export-allocation.ts", import.meta.url), "utf8");
     const persistImport = readFileSync(new URL("../../imports/export-allocation-import-persist.ts", import.meta.url), "utf8");
     const migration = readFileSync(new URL("../../../../supabase/migrations/061_escort_needed_and_delivered_with_escort.sql", import.meta.url), "utf8");
 
     expect(exportNewPage).toContain("escortNeeded: DEFAULT_ESCORT_NEEDED");
-    expect(exportNewPage).toContain("escort_needed: formState.escortNeeded");
+    expect(exportNewPage).toContain('fetch("/api/export-allocations/create"');
+    expect(exportNewPage).toContain("escortNeeded: formState.escortNeeded");
+    expect(createRoute).toContain("escortNeeded: z.boolean().optional().nullable()");
+    expect(createHelper).toContain("p_escort_needed: input.escortNeeded ?? false");
     expect(exportDetailPage).toContain("escort_needed: formState.escort_needed");
     expect(exportDetailPage).toContain("delivered_with_escort: formState.delivered_with_escort");
     expect(persistImport).toContain("escort_needed: false");

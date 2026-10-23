@@ -76,6 +76,38 @@ describe("damage report photo ownership", () => {
     expect(selected.map((photo) => photo.id)).toEqual(["inspection"]);
   });
 
+  it("includes Boat Check photos when no damage-category photo exists and still rejects temperature photos", () => {
+    const selected = selectDamageReportPhotos({
+      vesselOperationId: operationId,
+      vesselTrailerId: trailerId,
+      photos: [
+        {
+          id: "boat-check",
+          vessel_trailer_id: trailerId,
+          vessel_operation_id: operationId,
+          category: "Boat Check",
+          storage_path: `vessel-inspections/${operationId}/${trailerId}/boat.jpg`,
+        },
+        {
+          id: "temp",
+          vessel_trailer_id: trailerId,
+          vessel_operation_id: operationId,
+          category: "temperature",
+          storage_path: `vessel-inspections/${operationId}/${trailerId}/temp.jpg`,
+        },
+        {
+          id: "seal",
+          vessel_trailer_id: trailerId,
+          vessel_operation_id: operationId,
+          category: "seal",
+          storage_path: `vessel-inspections/${operationId}/${trailerId}/seal.jpg`,
+        },
+      ],
+    });
+
+    expect(selected.map((photo) => photo.id)).toEqual(["boat-check"]);
+  });
+
   it("sends without attachments when no damage photos were selected", async () => {
     const attachments = await collectDamageReportAttachments([], async () => null);
     expect(attachments).toEqual([]);

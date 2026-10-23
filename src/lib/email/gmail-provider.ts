@@ -9,17 +9,66 @@ const GMAIL_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
 const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 
+export const EMAIL_ERROR_CODES = [
+  "missing_gmail_env",
+  "missing_service_client",
+  "invalid_sender",
+  "invalid_recipient",
+  "oauth_invalid_grant",
+  "oauth_invalid_client",
+  "oauth_scope",
+  "invalid_header",
+  "empty_body",
+  "body_too_large",
+  "attachments_too_large",
+  "no_damage",
+  "claim_failed",
+  "configuration",
+  "invalid_request",
+  "provider",
+] as const;
+
+export type EmailErrorCode = (typeof EMAIL_ERROR_CODES)[number];
+export type EmailProviderKind = "configuration" | "invalid_request" | "provider";
+
+const SAFE_EMAIL_ERROR_CODES = new Set<string>(EMAIL_ERROR_CODES);
+
+export const isSafeEmailErrorCode = (value: string): value is EmailErrorCode => SAFE_EMAIL_ERROR_CODES.has(value);
+
+export type EmailSubmissionState = "not_submitted" | "uncertain";
+
 export class EmailProviderError extends Error {
   status: number;
-  kind: "configuration" | "invalid_request" | "provider";
+  kind: EmailProviderKind;
+  code: EmailErrorCode;
+  submission: EmailSubmissionState;
 
-  constructor(message: string, status: number, kind: "configuration" | "invalid_request" | "provider") {
+  constructor(
+    message: string,
+    status: number,
+    kind: EmailProviderKind,
+    code: EmailErrorCode,
+    submission: EmailSubmissionState = "not_submitted",
+  ) {
     super(message);
     this.name = "EmailProviderError";
     this.status = status;
     this.kind = kind;
+    this.code = code;
+    this.submission = submission;
   }
 }
+
+export const isUncertainEmailSubmission = (error: unknown) =>
+  error instanceof EmailProviderError && error.submission === "uncertain";
+
+export const toPublicEmailErrorCode = (error: unknown): EmailErrorCode => {
+  if (error instanceof EmailProviderError && isSafeEmailErrorCode(error.code)) {
+    return error.code;
+  }
+
+  return "provider";
+};
 
 export type EmailAttachment = {
   filename: string;
@@ -44,7 +93,7 @@ const sanitizeHeader = (value: string) => {
   }
 
   if (/[\u0000-\u001F\u007F]/.test(normalized)) {
-    throw new EmailProviderError("Invalid header content.", 400, "invalid_request");
+    throw new EmailProviderError("Invalid header content.", 400, "invalid_request", "invalid_header");
   }
 
   return normalized;
@@ -60,7 +109,7 @@ export const normalizeAndValidateEmails = (values: string[]) => {
     }
 
     if (!EMAIL_PATTERN.test(value)) {
-      throw new EmailProviderError("One or more recipient email addresses are invalid.", 400, "invalid_request");
+      throw new EmailProviderError("One or more recipient email addresses are invalid.", 400, "invalid_request", "invalid_recipient");
     }
 
     deduped.add(value);
@@ -95,17 +144,17 @@ const getGmailConfig = () => {
   const fromNameRaw = process.env.GMAIL_FROM_NAME;
 
   if (!clientId || !clientSecret || !refreshToken || !fromEmailRaw || !fromNameRaw) {
-    throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration");
+    throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration", "missing_gmail_env");
   }
 
   const fromEmail = fromEmailRaw.trim().toLowerCase();
   if (!EMAIL_PATTERN.test(fromEmail)) {
-    throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration");
+    throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration", "invalid_sender");
   }
 
   const fromName = sanitizeHeader(fromNameRaw);
   if (!fromName) {
-    throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration");
+    throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration", "invalid_sender");
   }
 
   return {
@@ -123,7 +172,6 @@ type GmailTokenResponse = {
   error?: string;
 };
 
-const CONFIGURATION_OAUTH_ERRORS = new Set(["invalid_grant", "invalid_client"]);
 const FULL_GMAIL_SCOPE = "https://mail.google.com/";
 const MAX_MIME_LINE_LENGTH = 998;
 
@@ -169,7 +217,7 @@ const requestGmailAccessToken = async () => {
     });
   } catch {
     logGmailDiagnostic("oauth_refresh_network_failure", { error: "network_failure" });
-    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider");
+    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider", "provider");
   }
 
   let payload: GmailTokenResponse = {};
@@ -183,21 +231,26 @@ const requestGmailAccessToken = async () => {
     const oauthError = payload.error?.trim() || "unknown";
     logGmailDiagnostic("oauth_refresh_rejected", { status: response.status, error: oauthError });
 
-    if (CONFIGURATION_OAUTH_ERRORS.has(oauthError)) {
-      throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration");
+    if (oauthError === "invalid_grant" || oauthError === "invalid_client") {
+      throw new EmailProviderError(
+        "Email delivery is not configured yet.",
+        412,
+        "configuration",
+        oauthError === "invalid_grant" ? "oauth_invalid_grant" : "oauth_invalid_client",
+      );
     }
 
-    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider");
+    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider", "provider");
   }
 
   if (!payload.access_token) {
     logGmailDiagnostic("oauth_refresh_malformed", { status: response.status, error: "missing_access_token" });
-    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider");
+    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider", "provider");
   }
 
   if (payload.scope && !scopeAllowsGmailSend(payload.scope)) {
-    logGmailDiagnostic("oauth_refresh_rejected", { status: response.status, error: "missing_gmail_send_scope" });
-    throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration");
+    logGmailDiagnostic("oauth_refresh_rejected", { status: response.status, error: "oauth_scope" });
+    throw new EmailProviderError("Email delivery is not configured yet.", 412, "configuration", "oauth_scope");
   }
 
   return payload.access_token;
@@ -233,27 +286,29 @@ const buildMimeMessage = (input: SendEmailInput) => {
   const bcc = normalizeAndValidateEmails(input.bcc ?? []);
 
   if (to.length === 0) {
-    throw new EmailProviderError("Add at least one valid recipient before sending.", 400, "invalid_request");
+    throw new EmailProviderError("Add at least one valid recipient before sending.", 400, "invalid_request", "invalid_recipient");
   }
 
   const subject = sanitizeHeader(input.subject);
   if (!subject) {
-    throw new EmailProviderError("Subject cannot be empty.", 400, "invalid_request");
+    throw new EmailProviderError("Subject cannot be empty.", 400, "invalid_request", "invalid_header");
   }
 
   const plainBody = input.text.replace(/\r/g, "").trim();
   if (!plainBody) {
-    throw new EmailProviderError("Email body cannot be empty.", 400, "invalid_request");
+    throw new EmailProviderError("Email body cannot be empty.", 400, "invalid_request", "empty_body");
   }
 
   if (plainBody.length > MAX_BODY_LENGTH) {
-    throw new EmailProviderError("Email content is too large to send.", 413, "invalid_request");
+    logGmailDiagnostic("gmail_request_rejected", { error: "body_too_large" });
+    throw new EmailProviderError("Email content is too large to send.", 413, "invalid_request", "body_too_large");
   }
 
   const attachments = input.attachments ?? [];
   const totalAttachmentBytes = attachments.reduce((sum, item) => sum + item.content.byteLength, 0);
   if (totalAttachmentBytes > MAX_ATTACHMENT_BYTES) {
-    throw new EmailProviderError("Damage photos are too large to send by email.", 413, "invalid_request");
+    logGmailDiagnostic("gmail_request_rejected", { error: "attachments_too_large" });
+    throw new EmailProviderError("Damage photos are too large to send by email.", 413, "invalid_request", "attachments_too_large");
   }
 
   const mixedBoundary = `ferryspeed_mixed_${Date.now().toString(36)}`;
@@ -312,7 +367,7 @@ const buildMimeMessage = (input: SendEmailInput) => {
   const mime = parts.join("\r\n");
   if (mime.split("\r\n").some((line) => line.length > MAX_MIME_LINE_LENGTH)) {
     logGmailDiagnostic("gmail_mime_line_too_long", { error: "mime_line_too_long" });
-    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider");
+    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider", "provider");
   }
 
   return {
@@ -372,13 +427,19 @@ export async function sendEmail(input: SendEmailInput) {
     });
   } catch {
     logGmailDiagnostic("gmail_send_network_failure", { error: "network_failure" });
-    throw new EmailProviderError("The email could not be sent. Please try again.", 502, "provider");
+    throw new EmailProviderError(
+      "The email outcome could not be confirmed. Please check before trying again.",
+      502,
+      "provider",
+      "provider",
+      "uncertain",
+    );
   }
 
   if (!response.ok) {
     const providerCode = await readGmailSendFailureCode(response);
     logGmailDiagnostic("gmail_send_rejected", { status: response.status, error: providerCode });
-    throw new EmailProviderError(gmailSendFailureMessage(response.status), 502, "provider");
+    throw new EmailProviderError(gmailSendFailureMessage(response.status), 502, "provider", "provider");
   }
 
   let payload: GmailSendResponse = {};

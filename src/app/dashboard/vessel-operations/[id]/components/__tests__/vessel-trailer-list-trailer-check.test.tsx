@@ -161,7 +161,7 @@ describe("VesselTrailerList trailer check action", () => {
     expect(trailerListSource).not.toContain('primaryAction === "start_inspection"');
 
     expect(boatCheckPage).toContain("persistVesselInspectionDamage");
-    expect(boatCheckPage).toContain("router.replace(returnTo)");
+    expect(boatCheckPage).toContain("router.replace(appendDamageEmailNotice(returnTo, emailStatus))");
     expect(boatCheckPage).toContain("vessel_inspection_temperatures");
     expect(boatCheckPage).toContain("has_temperature_alert");
     expect(boatCheckPage).toContain("has_damage");

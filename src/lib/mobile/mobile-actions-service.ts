@@ -25,6 +25,7 @@ import {
   TrailerOperationalCorrectionError,
 } from "@/lib/operations/trailer-operational-corrections";
 import type { MobileActionConflict, MobileActionRequest } from "@/lib/mobile/mobile-actions";
+import { appendInspectionEmailWarning } from "@/lib/reports/damage-email-status";
 
 type RouteSupabase = SupabaseClient<Database>;
 
@@ -1295,7 +1296,7 @@ const runCompleteInspection = async (
     });
   } catch {
     console.error("Automatic damage report failed without changing the inspection.", { errorCode: "provider" });
-    return result;
+    return appendInspectionEmailWarning(result, "unconfirmed");
   }
 };
 

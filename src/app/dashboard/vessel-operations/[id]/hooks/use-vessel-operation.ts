@@ -36,6 +36,7 @@ import {
 } from "@/lib/temperature-tolerance";
 import { saveVesselInspectionPhoto } from "@/lib/vessel-inspection-photos";
 import { saveVesselOperationNotes } from "@/lib/vessel-operational-notes";
+import { inspectionEmailWarning } from "@/lib/reports/damage-email-status";
 import { requestAutomaticDamageReport } from "@/lib/reports/request-automatic-damage-report";
 
 export type TrailerFormState = {
@@ -125,7 +126,9 @@ export type UseVesselOperationResult = {
   actioningTrailerId: string | null;
   error: string | null;
   success: string | null;
+  emailWarning: string | null;
   dismissSuccess: () => void;
+  dismissEmailWarning: () => void;
   formState: TrailerFormState;
   inspectionByTrailer: Record<string, TrailerInspectionState>;
   bulkText: string;
@@ -371,6 +374,7 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
   const [isSavingOperationalNotes, setIsSavingOperationalNotes] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [emailWarning, setEmailWarning] = useState<string | null>(null);
 
   useEffect(() => {
     if (!success) {
@@ -1387,6 +1391,7 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
       setActioningTrailerId(trailer.id);
       setError(null);
       setSuccess(null);
+      setEmailWarning(null);
 
       try {
         const nowIso = new Date().toISOString();
@@ -1498,12 +1503,13 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
           throw trailerUpdateError;
         }
 
-        if (inspection.damage === "yes") {
-          await requestAutomaticDamageReport({
-            operationId: operation.id,
-            vesselTrailerId: trailer.id,
-          });
-        }
+        const emailStatus = inspection.damage === "yes"
+          ? await requestAutomaticDamageReport({
+              operationId: operation.id,
+              vesselTrailerId: trailer.id,
+            })
+          : "not_attempted";
+        setEmailWarning(inspectionEmailWarning(emailStatus));
 
         setInspectionByTrailer((current) => ({
           ...current,
@@ -1634,6 +1640,10 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
     }
   }, [isSavingOperationalNotes, loadOperation, operation]);
 
+  const dismissEmailWarning = useCallback(() => {
+    setEmailWarning(null);
+  }, []);
+
   const dismissSuccess = useCallback(() => {
     setSuccess(null);
   }, []);
@@ -1656,7 +1666,9 @@ export function useVesselOperation(operationId: string): UseVesselOperationResul
     actioningTrailerId,
     error,
     success,
+    emailWarning,
     dismissSuccess,
+    dismissEmailWarning,
     formState,
     inspectionByTrailer,
     bulkText,

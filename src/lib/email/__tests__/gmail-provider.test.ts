@@ -215,11 +215,14 @@ describe("gmail provider", () => {
       expect(error).toBeInstanceOf(EmailProviderError);
       expect((error as InstanceType<typeof EmailProviderError>).status).toBe(412);
       expect((error as InstanceType<typeof EmailProviderError>).kind).toBe("configuration");
+      expect((error as InstanceType<typeof EmailProviderError>).code).toBe("oauth_invalid_grant");
       expectSafeError(error);
     }
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(TOKEN_URL);
     expectSafeLogs();
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("claims@example.com");
   });
 
   it("treats invalid_client as a configuration failure", async () => {
@@ -238,6 +241,7 @@ describe("gmail provider", () => {
       expect(error).toBeInstanceOf(EmailProviderError);
       expect((error as InstanceType<typeof EmailProviderError>).status).toBe(412);
       expect((error as InstanceType<typeof EmailProviderError>).kind).toBe("configuration");
+      expect((error as InstanceType<typeof EmailProviderError>).code).toBe("oauth_invalid_client");
       expect((error as InstanceType<typeof EmailProviderError>).message).toBe("Email delivery is not configured yet.");
       expectSafeError(error);
     }
@@ -298,6 +302,7 @@ describe("gmail provider", () => {
     const { sendEmail, EmailProviderError } = await loadProvider();
     await expect(sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" })).rejects.toMatchObject({
       status: 502,
+      code: "provider",
       message: "Gmail rejected the message. The email was not sent.",
     });
     expectSafeLogs();
@@ -314,8 +319,90 @@ describe("gmail provider", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(EmailProviderError);
       expect((error as InstanceType<typeof EmailProviderError>).status).toBe(412);
+      expect((error as InstanceType<typeof EmailProviderError>).code).toBe("missing_gmail_env");
       expect(fetchMock).not.toHaveBeenCalled();
       expectSafeError(error);
     }
+  });
+
+  it("rejects an invalid sender before the token request", async () => {
+    process.env.GMAIL_FROM_EMAIL = "not-an-email";
+    const { sendEmail } = await loadProvider();
+    await expect(sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" })).rejects.toMatchObject({
+      code: "invalid_sender",
+      kind: "configuration",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expectSafeLogs();
+  });
+
+  it("rejects a missing Gmail send scope after the token response and before send", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "ya29.access", scope: "openid" }), { status: 200 }));
+    const { sendEmail } = await loadProvider();
+    await expect(sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" })).rejects.toMatchObject({
+      code: "oauth_scope",
+      kind: "configuration",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(TOKEN_URL);
+    expectSafeLogs();
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("ya29.access");
+  });
+
+  it("rejects an invalid MIME header before any Gmail request", async () => {
+    const { sendEmail } = await loadProvider();
+    await expect(sendEmail({ to: ["claims@example.com"], subject: "Damage\u0001report", text: "Body" })).rejects.toMatchObject({
+      code: "invalid_header",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects an oversized body before any Gmail request and does not log the body", async () => {
+    const { sendEmail } = await loadProvider();
+    const text = `damage ${"x".repeat(120_000)}`;
+    await expect(sendEmail({ to: ["claims@example.com"], subject: "Test", text })).rejects.toMatchObject({
+      code: "body_too_large",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(text.slice(0, 40));
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("claims@example.com");
+  });
+
+  it("rejects oversized attachments before any Gmail request", async () => {
+    const { sendEmail } = await loadProvider();
+    await expect(sendEmail({
+      to: ["claims@example.com"],
+      subject: "Test",
+      text: "Body",
+      attachments: [{ filename: "photo.jpg", contentType: "image/jpeg", content: new Uint8Array(8 * 1024 * 1024 + 1) }],
+    })).rejects.toMatchObject({ code: "attachments_too_large" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("claims@example.com");
+  });
+
+  it("treats a dropped Gmail send request as uncertain and does not call it a rejection", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "ya29.access", scope: "https://www.googleapis.com/auth/gmail.send" }), { status: 200 }))
+      .mockRejectedValueOnce(new Error("socket hang up"));
+    const { sendEmail } = await loadProvider();
+    await expect(sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" })).rejects.toMatchObject({
+      submission: "uncertain",
+      code: "provider",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe(SEND_URL);
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("claims@example.com");
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("ya29.access");
+  });
+
+  it("accepts a message only after Gmail send returns an id", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "ya29.access", scope: "https://www.googleapis.com/auth/gmail.send" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "msg-accepted" }), { status: 200 }));
+    const { sendEmail } = await loadProvider();
+    const result = await sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" });
+    expect(result.providerMessageId).toBe("msg-accepted");
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe(SEND_URL);
+    expectSafeLogs();
   });
 });
