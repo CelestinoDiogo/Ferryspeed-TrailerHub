@@ -6,6 +6,7 @@ import { SettingsNav } from "@/components/settings/settings-nav";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
 import { fetchRbacJson } from "@/lib/rbac/client-fetch";
 import type { DailyOperationsReport } from "@/lib/reports/daily-operations-report";
+import { PRIVATE_GMAIL_TEST_RECIPIENT } from "@/lib/reports/private-gmail-test";
 
 type PreviewResponse = {
   enabled: boolean;
@@ -43,6 +44,8 @@ export default function AutomaticReportsSettingsPage() {
   const [isSending, setIsSending] = useState(false);
   const [isLoadingDamage, setIsLoadingDamage] = useState(true);
   const [isSendingDamageTest, setIsSendingDamageTest] = useState(false);
+  const [isConfirmingPrivateTest, setIsConfirmingPrivateTest] = useState(false);
+  const [isSendingPrivateTest, setIsSendingPrivateTest] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [damageError, setDamageError] = useState<string | null>(null);
@@ -119,6 +122,25 @@ export default function AutomaticReportsSettingsPage() {
     }
   };
 
+  const sendPrivateTest = async () => {
+    setIsSendingPrivateTest(true);
+    setDamageError(null);
+    setDamageMessage(null);
+
+    try {
+      const payload = await fetchRbacJson<TestSendResponse>("/api/settings/automatic-reports/damage-private-test-send", {
+        method: "POST",
+        body: JSON.stringify({ confirmPrivateRecipient: true }),
+      });
+      setDamageMessage(`${payload.message} Subject: ${payload.subject}`);
+      setIsConfirmingPrivateTest(false);
+    } catch (sendError) {
+      setDamageError(sendError instanceof Error ? sendError.message : "The private test email could not be sent.");
+    } finally {
+      setIsSendingPrivateTest(false);
+    }
+  };
+
   const recipients = preview?.recipients ?? [];
   const canSendTest = Boolean(preview) && recipients.length > 0 && !preview?.recipientsError && !isSending;
   const damageRecipients = damagePreview?.recipients ?? [];
@@ -126,8 +148,10 @@ export default function AutomaticReportsSettingsPage() {
     damagePreview?.gmailConfigured
     && damageRecipients.length > 0
     && !damagePreview.recipientsError
-    && !isSendingDamageTest,
+    && !isSendingDamageTest
+    && !isSendingPrivateTest,
   );
+  const canSendPrivateTest = Boolean(damagePreview?.gmailConfigured && !isSendingPrivateTest && !isSendingDamageTest);
 
   return (
     <PermissionGuard roleKey={roleKey} moduleKey="settings" action="manage_settings">
@@ -208,7 +232,7 @@ export default function AutomaticReportsSettingsPage() {
             <div>
               <h2 className="text-xl font-semibold text-slate-900">Automatic Damage Report</h2>
               <p className="mt-2 max-w-3xl text-sm text-slate-600">
-                Sends one damage report after a vessel trailer inspection is completed with damage saved. Recipients come from the existing Damage Report configuration. Send Test uses a synthetic TEST message and does not read or change inspection records.
+                Sends one damage report after a vessel trailer inspection is completed with damage saved. Recipients come from the existing Damage Report configuration. Send Test sends a synthetic TEST message to every configured recipient and does not read or change inspection records. Send Private Test is a separate diagnostic and does not change those recipients.
               </p>
             </div>
             <span
@@ -258,7 +282,48 @@ export default function AutomaticReportsSettingsPage() {
             >
               {isSendingDamageTest ? "Sending test..." : "Send Test"}
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDamageError(null);
+                setIsConfirmingPrivateTest(true);
+              }}
+              disabled={!canSendPrivateTest || isConfirmingPrivateTest}
+              className="rounded-xl border border-slate-900 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50 disabled:opacity-60"
+            >
+              {isSendingPrivateTest ? "Sending private test..." : "Send Private Test"}
+            </button>
           </div>
+          <p className="mt-3 text-sm text-slate-600">Send Test sends to all configured recipients.</p>
+          {isConfirmingPrivateTest ? (
+            <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              <p>
+                Send one synthetic [PRIVATE TEST] email only to {PRIVATE_GMAIL_TEST_RECIPIENT}. This does not change production Damage Report recipients. Another private test is refused while an earlier one was accepted by Gmail or its outcome is unknown. Gmail acceptance does not confirm inbox delivery.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void sendPrivateTest();
+                  }}
+                  disabled={!canSendPrivateTest}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                >
+                  {isSendingPrivateTest ? "Sending private test..." : "Confirm private test"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsConfirmingPrivateTest(false);
+                  }}
+                  disabled={isSendingPrivateTest}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
         </section>
 
         <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">

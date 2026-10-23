@@ -395,6 +395,24 @@ describe("gmail provider", () => {
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("ya29.access");
   });
 
+  it("keeps a Gmail 5xx on the shared provider as not submitted for operational callers", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "ya29.access" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { status: "backendError" } }), { status: 503 }));
+    const { sendEmail, isUncertainEmailSubmission } = await loadProvider();
+    try {
+      await sendEmail({ to: ["claims@example.com"], subject: "Test", text: "Body" });
+      throw new Error("expected sendEmail to throw");
+    } catch (error) {
+      expect(isUncertainEmailSubmission(error)).toBe(false);
+      expect(error).toMatchObject({
+        submission: "not_submitted",
+        httpStatus: 503,
+        status: 502,
+      });
+    }
+  });
+
   it("accepts a message only after Gmail send returns an id", async () => {
     fetchMock
       .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "ya29.access", scope: "https://www.googleapis.com/auth/gmail.send" }), { status: 200 }))

@@ -42,6 +42,7 @@ export class EmailProviderError extends Error {
   kind: EmailProviderKind;
   code: EmailErrorCode;
   submission: EmailSubmissionState;
+  httpStatus: number | null;
 
   constructor(
     message: string,
@@ -49,6 +50,7 @@ export class EmailProviderError extends Error {
     kind: EmailProviderKind,
     code: EmailErrorCode,
     submission: EmailSubmissionState = "not_submitted",
+    httpStatus: number | null = null,
   ) {
     super(message);
     this.name = "EmailProviderError";
@@ -56,6 +58,7 @@ export class EmailProviderError extends Error {
     this.kind = kind;
     this.code = code;
     this.submission = submission;
+    this.httpStatus = httpStatus;
   }
 }
 
@@ -84,6 +87,7 @@ export type SendEmailInput = {
   cc?: string[];
   bcc?: string[];
   attachments?: EmailAttachment[];
+  signal?: AbortSignal;
 };
 
 const sanitizeHeader = (value: string) => {
@@ -424,6 +428,7 @@ export async function sendEmail(input: SendEmailInput) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ raw: built.raw }),
+      ...(input.signal ? { signal: input.signal } : {}),
     });
   } catch {
     logGmailDiagnostic("gmail_send_network_failure", { error: "network_failure" });
@@ -439,7 +444,14 @@ export async function sendEmail(input: SendEmailInput) {
   if (!response.ok) {
     const providerCode = await readGmailSendFailureCode(response);
     logGmailDiagnostic("gmail_send_rejected", { status: response.status, error: providerCode });
-    throw new EmailProviderError(gmailSendFailureMessage(response.status), 502, "provider", "provider");
+    throw new EmailProviderError(
+      gmailSendFailureMessage(response.status),
+      502,
+      "provider",
+      "provider",
+      "not_submitted",
+      response.status,
+    );
   }
 
   let payload: GmailSendResponse = {};
