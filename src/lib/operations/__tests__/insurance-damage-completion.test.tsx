@@ -68,7 +68,9 @@ describe("insurance report signature and PDF", () => {
     expect(text).toContain("Not recorded");
     expect(text).toContain("Alex Operator");
     expect(text).not.toContain("Invented Vessel");
-    expect(plan.boxes.filter((box) => box.diagramView).map((box) => box.diagramView)).toEqual(["left", "rear"]);
+    expect(plan.images.some((image) => image.id === "trailer-diagram")).toBe(true);
+    expect(plan.markers.map((marker) => marker.view)).toEqual(["left", "rear"]);
+    expect(plan.markers.map((marker) => marker.number)).toEqual([1, 2]);
     expect(plan.images.filter((image) => image.id.startsWith("photo-"))).toHaveLength(2);
 
     const bytes = await buildInsuranceDamagePdf(pdfInput);

@@ -1,4 +1,11 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { APPROVED_TRAILER_DIAGRAM_PNG_BASE64 } from "@/lib/operations/insurance-trailer-diagram-png";
+import {
+  TRAILER_DIAGRAM_HEIGHT,
+  TRAILER_DIAGRAM_REGIONS,
+  TRAILER_DIAGRAM_WIDTH,
+  viewMarkToSheetPoint,
+} from "@/lib/operations/insurance-trailer-diagram-geometry";
 
 export const INSURANCE_PDF_PAGE_WIDTH = 595.28;
 export const INSURANCE_PDF_PAGE_HEIGHT = 841.89;
@@ -61,10 +68,94 @@ type PdfImage = {
   page: number;
 };
 
+export type InsurancePdfMarker = {
+  page: number;
+  number: number;
+  view: string;
+  label: string;
+  x: number;
+  y: number;
+  radius: number;
+};
+
+export type InsurancePdfDiagram = {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  frame: { x: number; y: number; width: number; height: number };
+};
+
 export type InsurancePdfPlan = {
   pageCount: number;
   boxes: InsurancePdfBox[];
   images: PdfImage[];
+  markers: InsurancePdfMarker[];
+  diagram: InsurancePdfDiagram | null;
+};
+
+const MARKER_RADIUS_PX = 28;
+
+let approvedDiagramBytes: Uint8Array | null = null;
+
+export const approvedTrailerDiagramPng = () => {
+  if (approvedDiagramBytes) {
+    return approvedDiagramBytes;
+  }
+
+  const binary = atob(APPROVED_TRAILER_DIAGRAM_PNG_BASE64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  approvedDiagramBytes = bytes;
+  return bytes;
+};
+
+export const trailerDiagramViewLabel = (view: string) => {
+  const region = TRAILER_DIAGRAM_REGIONS.find((item) => item.view === view);
+  if (region) {
+    return region.label;
+  }
+  if (view === "undercarriage") {
+    return "Undercarriage";
+  }
+  if (view === "interior") {
+    return "Interior";
+  }
+  return view;
+};
+
+const clampUnit = (value: number) => {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(1, Math.max(0, value));
+};
+
+export const insurancePdfDiagramSize = () => {
+  const imageWidth = (CONTENT_WIDTH - 8) / (1 + (2 * MARKER_RADIUS_PX) / TRAILER_DIAGRAM_WIDTH);
+  const imageHeight = imageWidth * (TRAILER_DIAGRAM_HEIGHT / TRAILER_DIAGRAM_WIDTH);
+  const pad = (MARKER_RADIUS_PX / TRAILER_DIAGRAM_WIDTH) * imageWidth + 4;
+  return { imageWidth, imageHeight, pad, radius: (MARKER_RADIUS_PX / TRAILER_DIAGRAM_WIDTH) * imageWidth };
+};
+
+export const insurancePdfDiagramMarker = (
+  diagram: { x: number; y: number; width: number; height: number },
+  view: string,
+  positionX: number,
+  positionY: number,
+) => {
+  const sheet = viewMarkToSheetPoint(view, clampUnit(positionX), clampUnit(positionY));
+  if (!sheet) {
+    return null;
+  }
+
+  return {
+    x: diagram.x + sheet.sheetX * diagram.width,
+    y: diagram.y + (1 - sheet.sheetY) * diagram.height,
+  };
 };
 
 const recorded = (value: string | null | undefined) => {
@@ -121,6 +212,8 @@ export const insurancePdfTextOverlaps = (boxes: InsurancePdfBox[]) => {
 export function planInsuranceDamagePdf(input: InsurancePdfInput): InsurancePdfPlan {
   const boxes: InsurancePdfBox[] = [];
   const images: PdfImage[] = [];
+  const markers: InsurancePdfMarker[] = [];
+  let diagram: InsurancePdfDiagram | null = null;
   let page = 0;
   let cursor = INSURANCE_PDF_PAGE_HEIGHT - MARGIN;
 
@@ -186,18 +279,48 @@ export function planInsuranceDamagePdf(input: InsurancePdfInput): InsurancePdfPl
   addText(`Report completed: ${input.completedAt}`, 11);
   addGap(8);
 
-  const views = [...new Set(input.marks.map((mark) => mark.diagramView))];
-  for (const view of views) {
-    addText(`Diagram: ${view}`, 13);
-    ensure(96);
-    const diagramBottom = cursor - 90;
-    boxes.push({ page, x: MARGIN, y: diagramBottom, width: 280, height: 90, diagramView: view });
-    cursor = diagramBottom - 8;
-    for (const mark of input.marks.filter((item) => item.diagramView === view)) {
-      addText(`${mark.severity} ${recorded(mark.damageType)} - ${mark.description}`, 11);
+  addText("Trailer diagram", 13);
+  const diagramSize = insurancePdfDiagramSize();
+  const frameHeight = diagramSize.imageHeight + diagramSize.pad * 2;
+  const frameWidth = diagramSize.imageWidth + diagramSize.pad * 2;
+  ensure(frameHeight);
+  const frameBottom = cursor - frameHeight;
+  diagram = {
+    page,
+    x: MARGIN + diagramSize.pad,
+    y: frameBottom + diagramSize.pad,
+    width: diagramSize.imageWidth,
+    height: diagramSize.imageHeight,
+    frame: { x: MARGIN, y: frameBottom, width: frameWidth, height: frameHeight },
+  };
+  images.push({
+    id: "trailer-diagram",
+    bytes: approvedTrailerDiagramPng(),
+    kind: "png",
+    page,
+    x: diagram.x,
+    y: diagram.y,
+    width: diagram.width,
+    height: diagram.height,
+  });
+  cursor = frameBottom - 8;
+  input.marks.forEach((mark, index) => {
+    const label = trailerDiagramViewLabel(mark.diagramView);
+    const point = insurancePdfDiagramMarker(diagram!, mark.diagramView, mark.positionX, mark.positionY);
+    if (point) {
+      markers.push({
+        page: diagram!.page,
+        number: index + 1,
+        view: mark.diagramView,
+        label,
+        x: point.x,
+        y: point.y,
+        radius: diagramSize.radius,
+      });
     }
-    addGap(6);
-  }
+    addText(`${index + 1}. ${label} - ${mark.severity} ${recorded(mark.damageType)} - ${mark.description}`, 11);
+  });
+  addGap(6);
 
   if (input.photos.length === 0) {
     addText("Associated photographs: none linked", 11);
@@ -255,8 +378,38 @@ export function planInsuranceDamagePdf(input: InsurancePdfInput): InsurancePdfPl
     });
   }
 
-  return { pageCount: page, boxes, images };
+  return { pageCount: page, boxes, images, markers, diagram };
 }
+
+export const insurancePdfDiagramCollides = (plan: InsurancePdfPlan) => {
+  if (!plan.diagram) {
+    return false;
+  }
+
+  const frame = {
+    page: plan.diagram.page,
+    x: plan.diagram.frame.x,
+    y: plan.diagram.frame.y,
+    width: plan.diagram.frame.width,
+    height: plan.diagram.frame.height,
+  };
+  return plan.boxes.some((box) => Boolean(box.text) && boxesOverlap(frame, box));
+};
+
+export const insurancePdfMarkersFitDiagram = (plan: InsurancePdfPlan) => {
+  if (!plan.diagram) {
+    return plan.markers.length === 0;
+  }
+
+  const frame = plan.diagram.frame;
+  return plan.markers.every((marker) =>
+    marker.page === plan.diagram?.page
+    && marker.x - marker.radius >= frame.x - 0.05
+    && marker.x + marker.radius <= frame.x + frame.width + 0.05
+    && marker.y - marker.radius >= frame.y - 0.05
+    && marker.y + marker.radius <= frame.y + frame.height + 0.05,
+  );
+};
 
 export async function buildInsuranceDamagePdf(input: InsurancePdfInput) {
   const plan = planInsuranceDamagePdf(input);
@@ -266,6 +419,7 @@ export async function buildInsuranceDamagePdf(input: InsurancePdfInput) {
 
   const document = await PDFDocument.create();
   const font = await document.embedFont(StandardFonts.Helvetica);
+  const markerFont = await document.embedFont(StandardFonts.HelveticaBold);
   const pages = Array.from({ length: plan.pageCount }, () => document.addPage([INSURANCE_PDF_PAGE_WIDTH, INSURANCE_PDF_PAGE_HEIGHT]));
   const embedded = new Map<string, Awaited<ReturnType<PDFDocument["embedPng"]>>>();
 
@@ -284,16 +438,6 @@ export async function buildInsuranceDamagePdf(input: InsurancePdfInput) {
 
   for (const box of plan.boxes) {
     if (!box.text) {
-      if (box.height === 90) {
-        pages[box.page - 1]?.drawRectangle({
-          x: box.x,
-          y: box.y,
-          width: box.width,
-          height: box.height,
-          borderColor: rgb(0.05, 0.15, 0.28),
-          borderWidth: 1,
-        });
-      }
       continue;
     }
 
@@ -306,16 +450,24 @@ export async function buildInsuranceDamagePdf(input: InsurancePdfInput) {
     });
   }
 
-  for (const box of plan.boxes.filter((item) => item.diagramView)) {
-    const marks = input.marks.filter((mark) => mark.diagramView === box.diagramView);
-    for (const mark of marks) {
-      pages[box.page - 1]?.drawCircle({
-        x: box.x + 16 + Math.min(1, Math.max(0, mark.positionX)) * (box.width - 32),
-        y: box.y + 12 + (1 - Math.min(1, Math.max(0, mark.positionY))) * (box.height - 24),
-        size: 5,
-        color: rgb(0.85, 0.45, 0.08),
-      });
-    }
+  for (const marker of plan.markers) {
+    const markerPage = pages[marker.page - 1];
+    markerPage?.drawCircle({
+      x: marker.x,
+      y: marker.y,
+      size: marker.radius,
+      color: rgb(213 / 255, 40 / 255, 40 / 255),
+    });
+    const label = String(marker.number);
+    const fontSize = marker.radius * (label.length > 1 ? 0.8 : 1);
+    const labelWidth = markerFont.widthOfTextAtSize(label, fontSize);
+    markerPage?.drawText(label, {
+      x: marker.x - labelWidth / 2,
+      y: marker.y - fontSize * 0.35,
+      size: fontSize,
+      font: markerFont,
+      color: rgb(1, 1, 1),
+    });
   }
 
   return document.save({ useObjectStreams: false });
