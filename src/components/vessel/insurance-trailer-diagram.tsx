@@ -40,7 +40,8 @@ export function InsuranceTrailerDiagram({ view, marks, disabled, onViewChange, o
         disabled={disabled}
         aria-label="Ferryspeed trailer diagram"
         onClick={(event) => {
-          const bounds = event.currentTarget.getBoundingClientRect();
+          const svg = event.currentTarget.querySelector("svg");
+          const bounds = svg?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
           const width = bounds.width || 1;
           const height = bounds.height || 1;
           onPlace({
@@ -65,8 +66,8 @@ export function InsuranceTrailerDiagram({ view, marks, disabled, onViewChange, o
           {visibleMarks.map((mark) => (
             <circle
               key={mark.clientKey}
-              cx={16 + mark.positionX * 288}
-              cy={18 + mark.positionY * 112}
+              cx={mark.positionX * 320}
+              cy={mark.positionY * 150}
               r="7"
               fill="#f59e0b"
               stroke="#fff7ed"

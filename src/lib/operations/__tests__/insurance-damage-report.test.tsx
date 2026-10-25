@@ -132,8 +132,14 @@ describe("insurance damage workflow wiring", () => {
     const saveStart = boatCheck.indexOf("const handleSaveInspection");
     const saveSlice = boatCheck.slice(saveStart, boatCheck.indexOf("persistVesselInspectionDamage", saveStart));
 
-    expect(boatCheck).toContain("InsuranceDamageFormLoader");
+    const fieldsetClose = boatCheck.lastIndexOf("</fieldset>");
+    const loader = boatCheck.indexOf("<InsuranceDamageFormLoader");
+    expect(loader).toBeGreaterThan(fieldsetClose);
+    expect(boatCheck.slice(0, fieldsetClose)).not.toContain("<InsuranceDamageFormLoader");
+    expect(boatCheck.slice(loader, loader + 700)).toContain("disabled={isReadOnly}");
+    expect(boatCheck).toContain('<fieldset disabled={isReadOnly} className="contents">');
     expect(mobile).toContain("InsuranceDamageFormLoader");
+    expect(mobile).not.toContain("<fieldset");
     expect(mobile).toContain("INSURANCE_FORM_REQUIRED_MESSAGE");
     expect(saveSlice.indexOf("readInsuranceDamageReportStatus")).toBeGreaterThan(-1);
     expect(saveSlice.indexOf("readInsuranceDamageReportStatus")).toBeLessThan(saveSlice.indexOf("setIsSaving(true)"));

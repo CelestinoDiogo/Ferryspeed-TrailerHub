@@ -1344,23 +1344,6 @@ function VesselInspectionPageContent() {
               </label>
             </div>
           ) : null}
-          {damageChoice === "yes" && trailer ? (
-            <>
-              <InsuranceDamageFormLoader
-                vesselTrailerId={trailer.id}
-                vesselOperationId={operation.id}
-                trailerNumber={trailer.trailer_number ?? "Trailer"}
-                photos={photos.map((photo) => {
-                  return { id: photo.id, fileName: photo.file_name ?? null, category: photo.category ?? null };
-                })}
-                disabled={isReviewMode}
-                onStatusChange={setInsuranceReportStatus}
-              />
-              <Link href={insuranceDamageReportPath(operation.id, trailer.id)} className="mt-3 inline-flex text-sm font-semibold text-cyan-200 underline">
-                Open the insurance form without changing this inspection
-              </Link>
-            </>
-          ) : null}
           {damageChoice === "no" && insuranceReportStatus ? (
             <p className="mt-3 text-sm text-amber-100">{INSURANCE_DAMAGE_CLEAR_BLOCKED_MESSAGE}</p>
           ) : null}
@@ -1516,6 +1499,24 @@ function VesselInspectionPageContent() {
         )}
 
         </fieldset>
+
+        {damageChoice === "yes" && trailer ? (
+          <section className="rounded-3xl border border-cyan-400/30 bg-slate-900/70 p-5 shadow-lg shadow-black/20 backdrop-blur sm:p-6">
+            <InsuranceDamageFormLoader
+              vesselTrailerId={trailer.id}
+              vesselOperationId={operation.id}
+              trailerNumber={trailer.trailer_number ?? "Trailer"}
+              photos={photos.map((photo) => {
+                return { id: photo.id, fileName: photo.file_name ?? null, category: photo.category ?? null };
+              })}
+              disabled={isReadOnly}
+              onStatusChange={setInsuranceReportStatus}
+            />
+            <Link href={insuranceDamageReportPath(operation.id, trailer.id)} className="mt-3 inline-flex text-sm font-semibold text-cyan-200 underline">
+              Open the insurance form without changing this inspection
+            </Link>
+          </section>
+        ) : null}
 
         {damageChoice === "yes" || damageRecord ? (
           <section className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-5 shadow-lg shadow-black/20">
