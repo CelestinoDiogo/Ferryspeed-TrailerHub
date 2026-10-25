@@ -213,7 +213,15 @@ describe("damage email trigger", () => {
     expect(boatCheck).toContain("handleSendDamageEmail");
     expect(boatCheck).toContain("setDamageEmailStatusKind(\"success\")");
     expect(boatCheck).toContain("setDamageEmailStatusKind(\"error\")");
-    expect(boatCheck).toContain("resend: damageEmailAlreadySent");
+    expect(boatCheck).toContain('resend: damageDeliveryState === "sent"');
+    expect(boatCheck).toContain('acknowledgeUncertain: damageDeliveryState === "unknown"');
+    const fieldsetClose = boatCheck.lastIndexOf("</fieldset>");
+    const panel = boatCheck.indexOf('text-amber-200">Damage Report');
+    expect(panel).toBeGreaterThan(fieldsetClose);
+    expect(boatCheck).toContain('{damageChoice === "yes" || damageRecord ? (');
+    expect(boatCheck.slice(panel, panel + 900)).not.toContain("disabled={isReadOnly}");
+    const sendHandler = boatCheck.slice(boatCheck.indexOf("const handleSendDamageEmail"), boatCheck.indexOf("if (isLoading)"));
+    expect(sendHandler).not.toContain("isReviewMode");
     expect(boatCheck).not.toContain("handleSaveInspection().then");
     const saveStart = boatCheck.indexOf("const handleSaveInspection");
     const saveEnd = boatCheck.indexOf("const requestDamageEmailApi");

@@ -82,6 +82,13 @@ describe("saved inspection photo display", () => {
     expect(inspectionPage).toContain("Take Photo");
     expect(inspectionPage).toContain("Upload Photo");
     expect(inspectionPage).toContain("Save Inspection");
+    expect(inspectionPage).toContain("Saving uploads them before the inspection is completed.");
+    const saveStart = inspectionPage.indexOf("const handleSaveInspection = useCallback");
+    const saveSlice = inspectionPage.slice(saveStart, inspectionPage.indexOf("const requestDamageEmailApi"));
+    const photoUpload = saveSlice.indexOf("await uploadSelectedPhotos");
+    expect(photoUpload).toBeGreaterThan(saveSlice.indexOf('damageChoice === "yes" && selectedPhotos.length > 0'));
+    expect(photoUpload).toBeLessThan(saveSlice.indexOf("inspection_completed_at: nowIso"));
+    expect(saveSlice.indexOf("inspection_completed_at: nowIso")).toBeLessThan(saveSlice.indexOf("await requestAutomaticDamageReport"));
     expect(inspectionPage).toContain("DamageEmailSendControls");
     expect(inspectionPage).toContain("persistVesselInspectionDamage");
     expect(inspectionPage).toContain("inspection_started_at: nowIso");

@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SuccessToast } from "@/components/common/success-toast";
 import { DamageEmailSendControls } from "@/components/vessel/damage-email-send-controls";
+import { InsuranceDamageFormLoader } from "@/components/vessel/insurance-damage-form-loader";
 import { supabase } from "@/lib/supabase";
 import {
   buildVesselSupabaseErrorMessage,
@@ -45,12 +46,20 @@ import {
   type TemperatureToleranceSettings,
 } from "@/lib/temperature-tolerance";
 import {
+  damagedInspectionInsuranceGate,
+  inspectionDamageClearance,
+  INSURANCE_DAMAGE_CLEAR_BLOCKED_MESSAGE,
+  insuranceDamageReportPath,
+  readInsuranceDamageReportStatus,
+  type InsuranceDamageReportStatus,
+} from "@/lib/operations/insurance-damage-report";
+import {
   LIVE_VESSEL_INSPECTION_DAMAGE_SEVERITIES,
   normalizeInspectionDamageSeverity,
   persistVesselInspectionDamage,
 } from "@/lib/operations/persist-inspection-damage";
 import { createTrailerActivity } from "@/lib/trailer-activity";
-import { appendDamageEmailNotice } from "@/lib/reports/damage-email-status";
+import { appendDamageEmailNotice, type DamageReportDeliveryState } from "@/lib/reports/damage-email-status";
 import { requestAutomaticDamageReport } from "@/lib/reports/request-automatic-damage-report";
 
 type PhotoView = VesselInspectionPhotoRecord & { previewUrl?: string | null };
@@ -185,6 +194,7 @@ function VesselInspectionPageContent() {
   const [trailer, setTrailer] = useState<VesselOperationTrailerRecord | null>(null);
   const [temperatures, setTemperatures] = useState<VesselInspectionTemperatureRecord[]>([]);
   const [damageRecord, setDamageRecord] = useState<VesselInspectionDamageRecord | null>(null);
+  const [insuranceReportStatus, setInsuranceReportStatus] = useState<InsuranceDamageReportStatus | null>(null);
   const [photos, setPhotos] = useState<PhotoView[]>([]);
   const [trailerNavigation, setTrailerNavigation] = useState<TrailerNavigationItem[]>([]);
   const [receptionConfirmedAt, setReceptionConfirmedAt] = useState<string | null>(null);
@@ -220,6 +230,7 @@ function VesselInspectionPageContent() {
   const [isSendingDamageEmail, setIsSendingDamageEmail] = useState(false);
   const [isDraftingDamageEmail, setIsDraftingDamageEmail] = useState(false);
   const [damageEmailAlreadySent, setDamageEmailAlreadySent] = useState(false);
+  const [damageDeliveryState, setDamageDeliveryState] = useState<DamageReportDeliveryState>("not_sent");
   const isReadOnly = isReviewMode || operation?.status === "completed" || operation?.status === "cancelled";
 
   useEffect(() => {
@@ -606,11 +617,12 @@ function VesselInspectionPageContent() {
       }
 
       if (selectedPhotos.length === 0) {
-        return { uploadedCount: 0, failedFiles: [] as string[] };
+        return { uploadedCount: 0, failedFiles: [] as string[], uploadedIds: [] as string[] };
       }
 
       const nextPhotos: PhotoView[] = [];
       const failedFiles: string[] = [];
+      const uploadedIds: string[] = [];
 
       for (const selectedPhoto of selectedPhotos) {
         const { file } = selectedPhoto;
@@ -641,6 +653,7 @@ function VesselInspectionPageContent() {
             ...(row as VesselInspectionPhotoRecord),
             previewUrl: await resolveInspectionPhotoPreviewUrl(supabase.storage.from(INSPECTION_PHOTO_BUCKET), storagePath),
           });
+          uploadedIds.push(selectedPhoto.id);
         } catch (photoError) {
           const message = photoError instanceof Error ? photoError.message : "Unable to save photo metadata.";
           if (isStorageConfigurationError(message)) {
@@ -659,6 +672,7 @@ function VesselInspectionPageContent() {
       return {
         uploadedCount: nextPhotos.length,
         failedFiles,
+        uploadedIds,
       };
     },
     [inspectionNotes, selectedPhotos],
@@ -788,6 +802,20 @@ function VesselInspectionPageContent() {
       return;
     }
 
+    const insuranceStatus = await readInsuranceDamageReportStatus(supabase, trailer.id);
+    if (insuranceStatus.error) {
+      setError(insuranceStatus.error);
+      return;
+    }
+
+    const insuranceDecision = damageChoice === "yes"
+      ? damagedInspectionInsuranceGate(insuranceStatus.status)
+      : inspectionDamageClearance(insuranceStatus.status);
+    if (!insuranceDecision.allowed) {
+      setError(insuranceDecision.message);
+      return;
+    }
+
     setIsSaving(true);
     setIsUploadingPhotos(false);
     setError(null);
@@ -798,6 +826,45 @@ function VesselInspectionPageContent() {
     try {
       const nowIso = new Date().toISOString();
       const wasInspectionCompleted = Boolean(trailer.inspection_completed_at) || trailer.status === "inspected";
+
+      if (damageChoice === "yes" && selectedPhotos.length > 0) {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (!session) {
+          setError("No authenticated Supabase session. Selected photos were not uploaded, so the inspection was not completed and the damage report was not sent.");
+          return;
+        }
+
+        setIsUploadingPhotos(true);
+        let photoResult: { uploadedCount: number; failedFiles: string[]; uploadedIds: string[] };
+        try {
+          const uploadedBy = session.user.email?.trim() || session.user.id || null;
+          photoResult = await uploadSelectedPhotos(operation, trailer, nowIso, uploadedBy);
+        } finally {
+          setIsUploadingPhotos(false);
+        }
+
+        if (photoResult.failedFiles.length > 0 || photoResult.uploadedCount !== selectedPhotos.length) {
+          if (photoResult.uploadedIds.length > 0) {
+            const uploaded = new Set(photoResult.uploadedIds);
+            setSelectedPhotos((current) => {
+              current.forEach((photo) => {
+                if (uploaded.has(photo.id)) {
+                  URL.revokeObjectURL(photo.previewUrl);
+                }
+              });
+              return current.filter((photo) => !uploaded.has(photo.id));
+            });
+          }
+
+          const detail = photoResult.failedFiles.length > 0 ? ` ${photoResult.failedFiles.join(", ")}.` : "";
+          setError(`Selected photos were not all uploaded.${detail} The inspection was not completed and the damage report was not sent.`);
+          return;
+        }
+
+        clearSelectedPhotos();
+      }
 
       const frontOutOfRange = frontAlertManual || (expectedFrontTemperature !== null
         ? isTemperatureOutOfRange(frontValue, expectedFrontTemperature, temperatureTolerance)
@@ -960,6 +1027,9 @@ function VesselInspectionPageContent() {
     returnTo,
     vesselTrailerId,
     loadInspection,
+    selectedPhotos.length,
+    uploadSelectedPhotos,
+    clearSelectedPhotos,
   ]);
 
   const requestDamageEmailApi = useCallback(
@@ -984,10 +1054,20 @@ function VesselInspectionPageContent() {
         body: body ? JSON.stringify(body) : undefined,
       });
 
-      const payload = (await response.json().catch(() => ({}))) as { error?: string; wording?: string; alreadySent?: boolean; photoCount?: number; message?: string; lastSend?: { delivery_status?: string } | null };
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        wording?: string;
+        alreadySent?: boolean;
+        uncertain?: boolean;
+        deliveryState?: DamageReportDeliveryState;
+        photoCount?: number;
+        message?: string;
+        lastSend?: { delivery_status?: string } | null;
+      };
       if (!response.ok) {
-        const error = new Error(payload.error || "Damage email request failed.") as Error & { alreadySent?: boolean };
+        const error = new Error(payload.error || "Damage email request failed.") as Error & { alreadySent?: boolean; uncertain?: boolean };
         error.alreadySent = payload.alreadySent;
+        error.uncertain = payload.uncertain;
         throw error;
       }
 
@@ -997,22 +1077,21 @@ function VesselInspectionPageContent() {
   );
 
   useEffect(() => {
-    if (isReviewMode || !operationId || !vesselTrailerId) {
+    if (!operationId || !vesselTrailerId) {
       return;
     }
 
     void requestDamageEmailApi("GET")
       .then((payload) => {
-        setDamageEmailAlreadySent(payload.lastSend?.delivery_status === "sent");
+        const nextState = payload.deliveryState
+          ?? (payload.lastSend?.delivery_status === "sent" ? "sent" : payload.lastSend?.delivery_status === "failed" ? "failed" : "not_sent");
+        setDamageDeliveryState(nextState);
+        setDamageEmailAlreadySent(nextState === "sent" || payload.alreadySent === true || payload.lastSend?.delivery_status === "sent");
       })
       .catch(() => undefined);
-  }, [isReviewMode, operationId, requestDamageEmailApi, vesselTrailerId]);
+  }, [operationId, requestDamageEmailApi, vesselTrailerId]);
 
   const handleDraftDamageEmail = useCallback(async () => {
-    if (isReviewMode) {
-      return;
-    }
-
     setIsDraftingDamageEmail(true);
     setDamageEmailStatus(null);
     try {
@@ -1026,22 +1105,20 @@ function VesselInspectionPageContent() {
     } finally {
       setIsDraftingDamageEmail(false);
     }
-  }, [isReviewMode, requestDamageEmailApi, vesselTrailerId]);
+  }, [requestDamageEmailApi, vesselTrailerId]);
 
   const handleSendDamageEmail = useCallback(async () => {
-    if (isReviewMode) {
-      return;
-    }
-
     setIsSendingDamageEmail(true);
     setDamageEmailStatus(null);
     try {
       const payload = await requestDamageEmailApi("POST", {
         vesselTrailerId,
         wording: damageEmailWording.trim() || undefined,
-        resend: damageEmailAlreadySent,
+        resend: damageDeliveryState === "sent",
+        acknowledgeUncertain: damageDeliveryState === "unknown",
       });
       const photoCount = typeof payload.photoCount === "number" ? payload.photoCount : 0;
+      setDamageDeliveryState("sent");
       setDamageEmailAlreadySent(true);
       setDamageEmailStatusKind("success");
       setDamageEmailStatus(
@@ -1050,11 +1127,16 @@ function VesselInspectionPageContent() {
           : "Damage report email sent.",
       );
     } catch (sendError) {
-      const alreadySent = Boolean((sendError as Error & { alreadySent?: boolean }).alreadySent);
-      if (alreadySent) {
+      const sendFailure = sendError as Error & { alreadySent?: boolean; uncertain?: boolean };
+      if (sendFailure.uncertain) {
+        setDamageDeliveryState("unknown");
+        setDamageEmailStatusKind("info");
+        setDamageEmailStatus(sendFailure.message);
+      } else if (sendFailure.alreadySent) {
+        setDamageDeliveryState("sent");
         setDamageEmailAlreadySent(true);
         setDamageEmailStatusKind("info");
-        setDamageEmailStatus("A damage email was already sent. Press Resend Damage Email to send again.");
+        setDamageEmailStatus("A damage email was already sent. Confirm resend before sending again.");
       } else {
         setDamageEmailStatusKind("error");
         setDamageEmailStatus(sendError instanceof Error ? sendError.message : "The damage email could not be sent. Inspection data was not changed.");
@@ -1062,7 +1144,7 @@ function VesselInspectionPageContent() {
     } finally {
       setIsSendingDamageEmail(false);
     }
-  }, [damageEmailAlreadySent, damageEmailWording, isReviewMode, requestDamageEmailApi, vesselTrailerId]);
+  }, [damageDeliveryState, damageEmailWording, requestDamageEmailApi, vesselTrailerId]);
 
   if (isLoading) {
     return (
@@ -1262,6 +1344,26 @@ function VesselInspectionPageContent() {
               </label>
             </div>
           ) : null}
+          {damageChoice === "yes" && trailer ? (
+            <>
+              <InsuranceDamageFormLoader
+                vesselTrailerId={trailer.id}
+                vesselOperationId={operation.id}
+                trailerNumber={trailer.trailer_number ?? "Trailer"}
+                photos={photos.map((photo) => {
+                  return { id: photo.id, fileName: photo.file_name ?? null, category: photo.category ?? null };
+                })}
+                disabled={isReviewMode}
+                onStatusChange={setInsuranceReportStatus}
+              />
+              <Link href={insuranceDamageReportPath(operation.id, trailer.id)} className="mt-3 inline-flex text-sm font-semibold text-cyan-200 underline">
+                Open the insurance form without changing this inspection
+              </Link>
+            </>
+          ) : null}
+          {damageChoice === "no" && insuranceReportStatus ? (
+            <p className="mt-3 text-sm text-amber-100">{INSURANCE_DAMAGE_CLEAR_BLOCKED_MESSAGE}</p>
+          ) : null}
         </section>
 
         <section className="rounded-3xl border border-white/10 bg-slate-900/70 p-5 shadow-lg shadow-black/20 backdrop-blur sm:p-6">
@@ -1308,7 +1410,7 @@ function VesselInspectionPageContent() {
           )}
 
           {isReviewMode || !photoSelectionError ? null : <div className="mt-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">{photoSelectionError}</div>}
-          {isReviewMode || selectedPhotos.length === 0 ? null : <div className="mt-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-100">{selectedPhotos.length} new photo{selectedPhotos.length === 1 ? " is" : "s are"} selected. Use Upload Photo to start the upload.</div>}
+          {isReviewMode || selectedPhotos.length === 0 ? null : <div className="mt-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-100">{selectedPhotos.length} new photo{selectedPhotos.length === 1 ? " is" : "s are"} selected. {damageChoice === "yes" ? "Saving uploads them before the inspection is completed." : "Use Upload Photo to start the upload."}</div>}
           {isUploadingPhotos ? <div className="mt-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-100">Uploading selected photos to Supabase Storage...</div> : null}
 
           {!isReviewMode && selectedPhotos.length > 0 ? (
@@ -1413,10 +1515,12 @@ function VesselInspectionPageContent() {
         </section>
         )}
 
-        {!isReviewMode && damageChoice === "yes" ? (
+        </fieldset>
+
+        {damageChoice === "yes" || damageRecord ? (
           <section className="rounded-3xl border border-amber-500/30 bg-amber-500/10 p-5 shadow-lg shadow-black/20">
-            <p className="text-sm font-semibold uppercase tracking-[0.3em] text-amber-200">Damage Email</p>
-            <p className="mt-2 text-sm text-amber-100">Send only after the damage record and photos are complete. This does not replace saving the inspection.</p>
+            <p className="text-sm font-semibold uppercase tracking-[0.3em] text-amber-200">Damage Report</p>
+            <p className="mt-2 text-sm text-amber-100">Uses the saved damage record and stored photos. Sending does not change the inspection.</p>
             <DamageEmailSendControls
               wording={damageEmailWording}
               onWordingChange={setDamageEmailWording}
@@ -1425,13 +1529,12 @@ function VesselInspectionPageContent() {
               isSending={isSendingDamageEmail}
               isDrafting={isDraftingDamageEmail}
               alreadySent={damageEmailAlreadySent}
-              disabled={isReadOnly}
+              deliveryState={damageDeliveryState}
               onDraft={() => void handleDraftDamageEmail()}
               onSend={handleSendDamageEmail}
             />
           </section>
         ) : null}
-        </fieldset>
 
         {selectedPreview ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" onClick={() => setSelectedPreview(null)}>

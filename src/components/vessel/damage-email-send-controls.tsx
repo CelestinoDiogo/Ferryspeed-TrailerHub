@@ -1,7 +1,12 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { beginSend, endSend } from "@/lib/email/send-lock";
+import {
+  DAMAGE_REPORT_DELIVERY_LABEL,
+  DAMAGE_REPORT_UNCERTAIN_WARNING,
+  type DamageReportDeliveryState,
+} from "@/lib/reports/damage-email-status";
 
 type DamageEmailStatusKind = "success" | "error" | "info";
 
@@ -13,6 +18,7 @@ type DamageEmailSendControlsProps = {
   isSending: boolean;
   isDrafting: boolean;
   alreadySent: boolean;
+  deliveryState?: DamageReportDeliveryState;
   disabled?: boolean;
   onDraft: () => void;
   onSend: () => Promise<void> | void;
@@ -32,14 +38,25 @@ export function DamageEmailSendControls({
   isSending,
   isDrafting,
   alreadySent,
+  deliveryState,
   disabled = false,
   onDraft,
   onSend,
 }: DamageEmailSendControlsProps) {
   const sendLock = useRef(false);
+  const [resendConfirmed, setResendConfirmed] = useState(false);
+  const [uncertainAcknowledged, setUncertainAcknowledged] = useState(false);
+  const state: DamageReportDeliveryState = deliveryState ?? (alreadySent ? "sent" : "not_sent");
+  const requiresResendConfirmation = state === "sent";
+  const requiresUncertainAcknowledgement = state === "unknown";
+  const sendBlocked =
+    disabled ||
+    isSending ||
+    (requiresResendConfirmation && !resendConfirmed) ||
+    (requiresUncertainAcknowledgement && !uncertainAcknowledged);
 
   const handleSend = () => {
-    if (disabled || isSending || !beginSend(sendLock)) {
+    if (sendBlocked || !beginSend(sendLock)) {
       return;
     }
 
@@ -57,6 +74,32 @@ export function DamageEmailSendControls({
         className="mt-3 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 py-3 text-sm outline-none"
         placeholder="Optional reviewed wording. Leave blank to send the recorded damage description."
       />
+      <p className="mt-3 text-sm font-semibold text-white">Delivery: {DAMAGE_REPORT_DELIVERY_LABEL[state]}</p>
+      {requiresUncertainAcknowledgement ? (
+        <div className="mt-3 rounded-2xl border border-amber-300/40 bg-amber-500/10 px-3 py-3 text-sm text-amber-50">
+          <p>{DAMAGE_REPORT_UNCERTAIN_WARNING}</p>
+          <label className="mt-3 flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={uncertainAcknowledged}
+              onChange={(event) => setUncertainAcknowledged(event.target.checked)}
+            />
+            <span>I have investigated and still want to send this report.</span>
+          </label>
+        </div>
+      ) : null}
+      {requiresResendConfirmation ? (
+        <label className="mt-3 flex items-start gap-2 text-sm text-amber-50">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={resendConfirmed}
+            onChange={(event) => setResendConfirmed(event.target.checked)}
+          />
+          <span>I confirm this damage report should be sent again.</span>
+        </label>
+      ) : null}
       {status ? (
         <p className={statusClassName[statusKind]} role="status">
           {status}
@@ -74,11 +117,11 @@ export function DamageEmailSendControls({
         <button
           type="button"
           onClick={handleSend}
-          disabled={isSending || disabled}
+          disabled={sendBlocked}
           aria-busy={isSending}
           className="rounded-2xl bg-cyan-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-60"
         >
-          {isSending ? "Sending..." : alreadySent ? "Resend Damage Email" : "Send Damage Email"}
+          {isSending ? "Sending..." : requiresResendConfirmation ? "Resend Damage Email" : "Send Damage Email"}
         </button>
       </div>
     </>

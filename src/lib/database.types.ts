@@ -663,6 +663,71 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["vessel_inspection_photos"]["Row"]>;
         Relationships: [];
       };
+      insurance_damage_reports: {
+        Row: {
+          id: string;
+          vessel_trailer_id: string;
+          vessel_operation_id: string;
+          status: string;
+          created_at: string;
+          updated_at: string;
+          created_by: string | null;
+          updated_by: string | null;
+          signed_at: string | null;
+          signed_by: string | null;
+          signer_name: string | null;
+          report_reference: string | null;
+          signature_storage_path: string | null;
+          pdf_storage_path: string | null;
+        };
+        Insert: Partial<Database["public"]["Tables"]["insurance_damage_reports"]["Row"]>;
+        Update: Partial<Database["public"]["Tables"]["insurance_damage_reports"]["Row"]>;
+        Relationships: [];
+      };
+      insurance_damage_marks: {
+        Row: {
+          id: string;
+          report_id: string;
+          vessel_trailer_id: string;
+          diagram_view: string;
+          position_x: number;
+          position_y: number;
+          damage_type: string | null;
+          severity: string;
+          description: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["insurance_damage_marks"]["Row"]>;
+        Update: Partial<Database["public"]["Tables"]["insurance_damage_marks"]["Row"]>;
+        Relationships: [];
+      };
+      insurance_damage_mark_photos: {
+        Row: {
+          id: string;
+          mark_id: string;
+          photo_id: string;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["insurance_damage_mark_photos"]["Row"]>;
+        Update: Partial<Database["public"]["Tables"]["insurance_damage_mark_photos"]["Row"]>;
+        Relationships: [];
+      };
+      insurance_damage_email_claims: {
+        Row: {
+          report_id: string;
+          status: string;
+          claimed_at: string;
+          provider_message_id: string | null;
+          error_code: string | null;
+          sent_at: string | null;
+          sent_by: string | null;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["insurance_damage_email_claims"]["Row"]>;
+        Update: Partial<Database["public"]["Tables"]["insurance_damage_email_claims"]["Row"]>;
+        Relationships: [];
+      };
       vessel_operation_reports: {
         Row: {
           id: string;
@@ -793,6 +858,58 @@ export type Database = {
       };
     };
     Functions: {
+      sign_insurance_damage_report: {
+        Args: {
+          p_report_id: string;
+          p_vessel_operation_id: string;
+          p_signer_name: string;
+          p_operator: string;
+          p_confirm: boolean;
+          p_report_reference: string;
+          p_signature_storage_path: string;
+          p_pdf_storage_path: string;
+        };
+        Returns: string;
+      };
+      claim_insurance_damage_email: {
+        Args: {
+          p_report_id: string;
+          p_resend: boolean;
+          p_acknowledge_uncertain: boolean;
+        };
+        Returns: string;
+      };
+      complete_insurance_damage_email: {
+        Args: {
+          p_report_id: string;
+          p_claimed_at: string;
+          p_outcome: string;
+          p_provider_message_id: string | null;
+          p_error_code: string | null;
+          p_operator: string;
+          p_recipients: Json;
+          p_subject: string;
+        };
+        Returns: string;
+      };
+      save_pending_insurance_damage_report: {
+        Args: {
+          p_vessel_trailer_id: string;
+          p_vessel_operation_id: string;
+          p_operator: string;
+          p_marks: Json;
+        };
+        Returns: string;
+      };
+      claim_damage_report_send: {
+        Args: {
+          p_vessel_trailer_id: string;
+          p_mode: string;
+          p_resend: boolean;
+          p_acknowledge_uncertain: boolean;
+        };
+        Returns: string;
+      };
       create_transport_job_with_event: {
         Args: { p_payload: Json; actor_id: string };
         Returns: Database["public"]["Tables"]["transport_jobs"]["Row"];

@@ -69,12 +69,10 @@ export type FailedClaimRetryInput = {
 export const damageEmailTrailerLockKey = (vesselTrailerId: string) => `damage-email:${vesselTrailerId.trim().toLowerCase()}`;
 
 /**
- * Manual Damage Email does not update automatic_report_send_log. A future
- * reclaim and the manual send must both take
- * pg_advisory_xact_lock(hashtextextended(damageEmailTrailerLockKey(id), 0))
- * before reading operational_email_send_history or changing the scheduled row.
- * Without that shared lock, a manual send can record Gmail acceptance while
- * reclaim still updates the failed claim.
+ * Manual and automatic damage reports share claim_damage_report_send.
+ * A transaction advisory lock cannot cover the Gmail call: PostgREST commits
+ * the lock before the Worker sends mail. damageEmailTrailerLockKey remains the
+ * stable occurrence label for that claim.
  */
 export const decideFailedClaimRetry = (input: FailedClaimRetryInput): FailedClaimRetryDecision => {
   if (input.historyHasSent) {

@@ -155,6 +155,12 @@ function VesselOperationsPageContent() {
             </div>
             <div className="flex flex-wrap gap-2">
               <PrintButton label="Print / Export" disabled={isLoading || filteredOperations.length === 0} />
+              <Link href="/dashboard/vessel-operations/pending-signatures" className="rounded-2xl border border-amber-400/30 bg-amber-500/15 px-4 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-500/25">
+                Pending Signature
+              </Link>
+              <Link href="/dashboard/vessel-operations/damage-reports" className="rounded-2xl border border-cyan-400/30 bg-cyan-500/15 px-4 py-2 text-sm font-semibold text-cyan-100 hover:bg-cyan-500/25">
+                Damage Reports History
+              </Link>
               <Link href="/dashboard/vessel-operations/new" className="rounded-2xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400">
                 + New Vessel Operation
               </Link>

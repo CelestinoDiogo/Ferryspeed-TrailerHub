@@ -11,6 +11,7 @@ import {
   type ScheduledSendClaim,
 } from "@/lib/reports/automatic-report-send-log";
 import { readDamageReportAutoConfig, type DamageReportAutoConfig } from "@/lib/reports/damage-report-auto-config";
+import { createDamageReportSendSignal, damageReportClaimDeadlineMs, damageReportGmailAllowed } from "@/lib/reports/damage-report-claim";
 import {
   assertPhotoStoragePathOwnership,
   buildDamageReportHtml,
@@ -77,12 +78,23 @@ export type DamageHistoryInsert = {
   sent_by: string | null;
 };
 
+export type DamageReportClaim = {
+  id: string;
+  claimedAt: string;
+};
+
+export type DamageReportClaimResult =
+  | { ok: true; claim: DamageReportClaim }
+  | { ok: false; reason: "conflict" | "unavailable" };
+
+export type OwnedClaimCompletion = "updated" | "lost" | "unavailable";
+
 export type AutomaticDamageReportStore = {
   findScheduledClaim: (occurrenceKey: string) => Promise<ScheduledSendClaim | null>;
-  claimScheduled: (occurrenceKey: string) => Promise<{ ok: true; id: string } | { ok: false; conflict: boolean }>;
-  markSent: (id: string, providerMessageId: string | null) => Promise<void>;
-  preserveAcceptedProviderId: (id: string, providerMessageId: string) => Promise<void>;
-  markFailed: (id: string, errorCode: string) => Promise<void>;
+  claimScheduled: (occurrenceKey: string) => Promise<{ ok: true; id: string; claimedAt: string } | { ok: false; conflict: boolean }>;
+  markSent: (id: string, providerMessageId: string | null, claimedAt: string) => Promise<"updated" | "lost">;
+  preserveAcceptedProviderId: (id: string, providerMessageId: string, claimedAt: string) => Promise<void>;
+  markFailed: (id: string, errorCode: string, claimedAt: string) => Promise<"updated" | "lost">;
   loadContext: (input: { vesselOperationId: string; vesselTrailerId: string }) => Promise<DamageReportLoadedContext | null>;
   downloadAttachment: (storagePath: string) => Promise<Uint8Array | null>;
   insertHistory: (row: DamageHistoryInsert) => Promise<void>;
@@ -113,14 +125,6 @@ type DispatchDependencies = {
   readConfig: () => DamageReportAutoConfig;
   createStore: () => AutomaticDamageReportStore | null;
   send: (input: SendEmailInput) => Promise<SendResult>;
-};
-
-const isUniqueViolation = (error: { code?: string; message?: string } | null) => {
-  if (!error) {
-    return false;
-  }
-
-  return error.code === "23505" || (error.message ?? "").toLowerCase().includes("duplicate");
 };
 
 const asClaim = (row: { report_key: string; occurrence_key: string; send_kind: string; status: string } | null): ScheduledSendClaim | null => {
@@ -163,6 +167,144 @@ export const createDamageReportServiceClient = () => {
   });
 };
 
+const claimResultFromRpc = (
+  data: string | null,
+  error: { message?: string } | null,
+): { id: string } | DamageReportClaimResult => {
+  if (error) {
+    return { ok: false, reason: "unavailable" };
+  }
+
+  if (!data) {
+    return { ok: false, reason: "conflict" };
+  }
+
+  return { id: data };
+};
+
+export async function claimDamageReportSendWithClient(
+  client: SupabaseClient<Database>,
+  input: {
+    vesselTrailerId: string;
+    mode: "automatic" | "manual";
+    resend: boolean;
+    acknowledgeUncertain: boolean;
+  },
+): Promise<DamageReportClaimResult> {
+  const { data, error } = await client.rpc("claim_damage_report_send", {
+    p_vessel_trailer_id: input.vesselTrailerId,
+    p_mode: input.mode,
+    p_resend: input.resend,
+    p_acknowledge_uncertain: input.acknowledgeUncertain,
+  });
+  const claimed = claimResultFromRpc(data, error);
+  if (!("id" in claimed)) {
+    return claimed;
+  }
+
+  const loaded = await client
+    .from("automatic_report_send_log")
+    .select("claimed_at")
+    .eq("id", claimed.id)
+    .eq("report_key", DAMAGE_REPORT_REPORT_KEY)
+    .eq("send_kind", "scheduled")
+    .eq("status", "claimed")
+    .maybeSingle();
+
+  if (loaded.error || !loaded.data?.claimed_at) {
+    return { ok: false, reason: "unavailable" };
+  }
+
+  return { ok: true, claim: { id: claimed.id, claimedAt: loaded.data.claimed_at } };
+}
+
+export async function claimDamageReportSend(input: {
+  vesselTrailerId: string;
+  mode: "automatic" | "manual";
+  resend: boolean;
+  acknowledgeUncertain: boolean;
+}): Promise<DamageReportClaimResult> {
+  const client = createDamageReportServiceClient();
+  if (!client) {
+    return { ok: false, reason: "unavailable" };
+  }
+
+  return claimDamageReportSendWithClient(client, input);
+}
+
+const updateOwnedClaim = async (
+  client: SupabaseClient<Database>,
+  claim: DamageReportClaim,
+  patch: {
+    status?: "sent" | "failed";
+    provider_message_id?: string | null;
+    sent_at?: string | null;
+    error_code?: string | null;
+  },
+  providerMustBeEmpty = false,
+): Promise<OwnedClaimCompletion> => {
+  let query = client
+    .from("automatic_report_send_log")
+    .update(patch)
+    .eq("id", claim.id)
+    .eq("report_key", DAMAGE_REPORT_REPORT_KEY)
+    .eq("send_kind", "scheduled")
+    .eq("status", "claimed")
+    .eq("claimed_at", claim.claimedAt);
+
+  if (providerMustBeEmpty) {
+    query = query.is("provider_message_id", null);
+  }
+
+  const { data, error } = await query.select("id");
+  if (error) {
+    return "unavailable";
+  }
+
+  return (data?.length ?? 0) > 0 ? "updated" : "lost";
+};
+
+export async function completeOwnedDamageReportClaimWithClient(
+  client: SupabaseClient<Database>,
+  input: {
+    claim: DamageReportClaim;
+    outcome: "sent" | "failed";
+    providerMessageId: string | null;
+    errorCode: string | null;
+  },
+): Promise<OwnedClaimCompletion> {
+  if (input.outcome === "sent") {
+    return updateOwnedClaim(client, input.claim, {
+      status: "sent",
+      provider_message_id: input.providerMessageId,
+      sent_at: new Date().toISOString(),
+      error_code: null,
+    });
+  }
+
+  const errorCode = input.errorCode && isSafeEmailErrorCode(input.errorCode) ? input.errorCode : "provider";
+  return updateOwnedClaim(client, input.claim, {
+    status: "failed",
+    provider_message_id: null,
+    sent_at: null,
+    error_code: errorCode,
+  });
+}
+
+export async function completeOwnedDamageReportClaim(input: {
+  claim: DamageReportClaim;
+  outcome: "sent" | "failed";
+  providerMessageId: string | null;
+  errorCode: string | null;
+}): Promise<OwnedClaimCompletion> {
+  const client = createDamageReportServiceClient();
+  if (!client) {
+    return "unavailable";
+  }
+
+  return completeOwnedDamageReportClaimWithClient(client, input);
+}
+
 export const createAutomaticDamageReportStore = (client: SupabaseClient<Database>): AutomaticDamageReportStore => ({
   async findScheduledClaim(occurrenceKey) {
     const { data, error } = await client
@@ -180,77 +322,59 @@ export const createAutomaticDamageReportStore = (client: SupabaseClient<Database
     return asClaim(data);
   },
   async claimScheduled(occurrenceKey) {
-    const { data, error } = await client
-      .from("automatic_report_send_log")
-      .insert({
-        report_key: DAMAGE_REPORT_REPORT_KEY,
-        occurrence_key: occurrenceKey,
-        send_kind: "scheduled",
-        status: "claimed",
-        claimed_at: new Date().toISOString(),
-      })
-      .select("id")
-      .single();
-
-    if (error) {
-      return { ok: false, conflict: isUniqueViolation(error) };
-    }
-
-    if (!data?.id) {
+    const prefix = "vessel_trailer:";
+    if (!occurrenceKey.startsWith(prefix)) {
       return { ok: false, conflict: false };
     }
 
-    return { ok: true, id: data.id };
-  },
-  async markSent(id, providerMessageId) {
-    const { error } = await client
-      .from("automatic_report_send_log")
-      .update({
-        status: "sent",
-        provider_message_id: providerMessageId,
-        sent_at: new Date().toISOString(),
-        error_code: null,
-      })
-      .eq("id", id)
-      .eq("report_key", DAMAGE_REPORT_REPORT_KEY)
-      .eq("send_kind", "scheduled");
+    const claimed = await claimDamageReportSendWithClient(client, {
+      vesselTrailerId: occurrenceKey.slice(prefix.length),
+      mode: "automatic",
+      resend: false,
+      acknowledgeUncertain: false,
+    });
+    if (!claimed.ok) {
+      return { ok: false, conflict: claimed.reason === "conflict" };
+    }
 
-    if (error) {
+    return { ok: true, id: claimed.claim.id, claimedAt: claimed.claim.claimedAt };
+  },
+  async markSent(id, providerMessageId, claimedAt) {
+    const result = await completeOwnedDamageReportClaimWithClient(client, {
+      claim: { id, claimedAt },
+      outcome: "sent",
+      providerMessageId,
+      errorCode: null,
+    });
+    if (result === "unavailable") {
       throw new Error("Unable to record the automatic damage report as sent.");
     }
-  },
-  async preserveAcceptedProviderId(id, providerMessageId) {
-    const { error } = await client
-      .from("automatic_report_send_log")
-      .update({
-        provider_message_id: providerMessageId,
-      })
-      .eq("id", id)
-      .eq("status", "claimed")
-      .eq("report_key", DAMAGE_REPORT_REPORT_KEY)
-      .eq("send_kind", "scheduled")
-      .is("provider_message_id", null);
 
-    if (error) {
+    return result;
+  },
+  async preserveAcceptedProviderId(id, providerMessageId, claimedAt) {
+    const result = await updateOwnedClaim(
+      client,
+      { id, claimedAt },
+      { provider_message_id: providerMessageId },
+      true,
+    );
+    if (result === "unavailable") {
       throw new Error("Unable to preserve the Gmail acceptance id.");
     }
   },
-  async markFailed(id, errorCode) {
-    const { error } = await client
-      .from("automatic_report_send_log")
-      .update({
-        status: "failed",
-        error_code: isSafeEmailErrorCode(errorCode) ? errorCode : "provider",
-        provider_message_id: null,
-        sent_at: null,
-      })
-      .eq("id", id)
-      .eq("report_key", DAMAGE_REPORT_REPORT_KEY)
-      .eq("send_kind", "scheduled");
-
-    if (error) {
+  async markFailed(id, errorCode, claimedAt) {
+    const result = await completeOwnedDamageReportClaimWithClient(client, {
+      claim: { id, claimedAt },
+      outcome: "failed",
+      providerMessageId: null,
+      errorCode,
+    });
+    if (result === "unavailable") {
       throw new Error("Unable to record the automatic damage report failure.");
     }
+
+    return result;
   },
   async loadContext({ vesselOperationId, vesselTrailerId }) {
     const [operationResult, trailerResult, damageResult, photosResult] = await Promise.all([
@@ -337,20 +461,68 @@ const defaultDependencies = (): DispatchDependencies => ({
 const recordFailure = async (
   store: AutomaticDamageReportStore,
   claimId: string,
+  claimedAt: string,
   history: Omit<DamageHistoryInsert, "delivery_status" | "provider_message_id" | "error_code" | "sent_at">,
   errorCode: string,
 ) => {
   const safeCode = isSafeEmailErrorCode(errorCode) ? errorCode : "provider";
-  await store.markFailed(claimId, safeCode).catch(() => undefined);
-  await store.insertHistory({
-    ...history,
-    delivery_status: "failed",
-    provider_message_id: null,
-    error_code: safeCode,
-    sent_at: null,
-  }).catch(() => undefined);
+  let writeHistory = true;
+  try {
+    writeHistory = (await store.markFailed(claimId, safeCode, claimedAt)) === "updated";
+  } catch {
+    writeHistory = true;
+  }
+
+  if (writeHistory) {
+    await store.insertHistory({
+      ...history,
+      delivery_status: "failed",
+      provider_message_id: null,
+      error_code: safeCode,
+      sent_at: null,
+    }).catch(() => undefined);
+  }
+
   return { outcome: "failed" as const, errorCode: safeCode };
 };
+
+export async function readScheduledDamageReportClaim(vesselTrailerId: string): Promise<{
+  status: "claimed" | "sent" | "failed";
+  providerMessageId: string | null;
+} | null> {
+  let occurrenceKey: string;
+  try {
+    occurrenceKey = damageReportOccurrenceKey(vesselTrailerId);
+  } catch {
+    return null;
+  }
+
+  const client = createDamageReportServiceClient();
+  if (!client) {
+    return null;
+  }
+
+  const { data, error } = await client
+    .from("automatic_report_send_log")
+    .select("status, provider_message_id")
+    .eq("report_key", DAMAGE_REPORT_REPORT_KEY)
+    .eq("occurrence_key", occurrenceKey)
+    .eq("send_kind", "scheduled")
+    .maybeSingle();
+
+  if (error || !data) {
+    return null;
+  }
+
+  if (data.status !== "claimed" && data.status !== "sent" && data.status !== "failed") {
+    return null;
+  }
+
+  return {
+    status: data.status,
+    providerMessageId: data.provider_message_id,
+  };
+}
 
 export async function dispatchAutomaticDamageReport(
   input: AutomaticDamageDispatchInput,
@@ -400,6 +572,14 @@ export async function dispatchAutomaticDamageReport(
       return { outcome: "skipped", reason: "already_recorded" };
     }
 
+    if (!config.gmailConfigured) {
+      return { outcome: "failed", errorCode: "missing_gmail_env" };
+    }
+
+    if (config.recipientFailureCode || config.recipients.length === 0) {
+      return { outcome: "failed", errorCode: "invalid_recipient" };
+    }
+
     const claim = await store.claimScheduled(occurrenceKey);
     if (!claim.ok) {
       return claim.conflict
@@ -440,25 +620,22 @@ export async function dispatchAutomaticDamageReport(
       sent_by: input.sentBy,
     };
 
-    if (!config.gmailConfigured) {
-      return recordFailure(store, claim.id, historyBase, "missing_gmail_env");
-    }
-
-    if (config.recipientFailureCode || config.recipients.length === 0) {
-      return recordFailure(store, claim.id, historyBase, "invalid_recipient");
-    }
-
     let attachments;
     try {
       attachments = await collectDamageReportAttachments(photos, (storagePath) => store.downloadAttachment(storagePath));
     } catch (attachmentError) {
       if (attachmentError instanceof DamageAttachmentError) {
-        return recordFailure(store, claim.id, historyBase, "provider");
+        return recordFailure(store, claim.id, claim.claimedAt, historyBase, "provider");
       }
 
       throw attachmentError;
     }
 
+    if (!damageReportGmailAllowed(claim.claimedAt)) {
+      return { outcome: "unconfirmed" };
+    }
+
+    const sendTimeout = createDamageReportSendSignal(undefined, damageReportClaimDeadlineMs(claim.claimedAt));
     let accepted: SendResult;
     try {
       accepted = await resolved.send({
@@ -467,13 +644,16 @@ export async function dispatchAutomaticDamageReport(
         text: buildDamageReportText(facts),
         html: buildDamageReportHtml(facts),
         attachments,
+        signal: sendTimeout.signal,
       });
     } catch (sendError) {
       if (isUncertainEmailSubmission(sendError)) {
         return { outcome: "unconfirmed" };
       }
 
-      return recordFailure(store, claim.id, historyBase, toSafeDamageReportErrorCode(sendError));
+      return recordFailure(store, claim.id, claim.claimedAt, historyBase, toSafeDamageReportErrorCode(sendError));
+    } finally {
+      sendTimeout.cancel();
     }
 
     const acceptedHistory = {
@@ -488,10 +668,13 @@ export async function dispatchAutomaticDamageReport(
     };
 
     try {
-      await store.markSent(claim.id, accepted.providerMessageId);
+      const marked = await store.markSent(claim.id, accepted.providerMessageId, claim.claimedAt);
+      if (marked === "lost") {
+        return { outcome: "accepted_unconfirmed", providerMessageId: accepted.providerMessageId };
+      }
     } catch {
       if (accepted.providerMessageId) {
-        await store.preserveAcceptedProviderId(claim.id, accepted.providerMessageId).catch(() => undefined);
+        await store.preserveAcceptedProviderId(claim.id, accepted.providerMessageId, claim.claimedAt).catch(() => undefined);
       }
 
       await store.insertHistory(acceptedHistory).catch(() => undefined);

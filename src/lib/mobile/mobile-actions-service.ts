@@ -16,6 +16,12 @@ import { moveCompoundTrailer } from "@/lib/compound-yard";
 import { confirmTrailerDeparture } from "@/lib/operations/confirm-departure";
 import { describeExportDepartureReconciliation } from "@/lib/operations/complete-export-allocation-from-departure";
 import { markVesselTrailerDischarged } from "@/lib/operations/mark-vessel-trailer-discharged";
+import {
+  damagedInspectionInsuranceGate,
+  inspectionDamageClearance,
+  INSURANCE_STATUS_UNCONFIRMED_MESSAGE,
+  readInsuranceDamageReportStatus,
+} from "@/lib/operations/insurance-damage-report";
 import { persistVesselInspectionDamage } from "@/lib/operations/persist-inspection-damage";
 import { createTrailerActivity } from "@/lib/trailer-activity";
 import { getTemperatureToleranceSettingsFromStorage, isTemperatureOutOfRange } from "@/lib/temperature-tolerance";
@@ -996,6 +1002,29 @@ const persistInspection = async (
       ok: false,
       status: "failed",
       message: validationError,
+      retryable: false,
+    };
+  }
+
+  const insuranceStatus = await readInsuranceDamageReportStatus(supabase, trailer.id);
+  if (insuranceStatus.error) {
+    return {
+      ok: false,
+      status: "failed",
+      message: INSURANCE_STATUS_UNCONFIRMED_MESSAGE,
+      retryable: false,
+    };
+  }
+
+  const hasDamage = payload.damage?.hasDamage ?? false;
+  const insuranceDecision = hasDamage
+    ? damagedInspectionInsuranceGate(insuranceStatus.status)
+    : inspectionDamageClearance(insuranceStatus.status);
+  if (!insuranceDecision.allowed) {
+    return {
+      ok: false,
+      status: "failed",
+      message: insuranceDecision.message ?? INSURANCE_STATUS_UNCONFIRMED_MESSAGE,
       retryable: false,
     };
   }

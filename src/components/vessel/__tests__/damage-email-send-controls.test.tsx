@@ -59,7 +59,8 @@ describe("damage email send controls", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent("Damage report email sent.");
     expect(screen.getByRole("status")).toHaveClass("text-emerald-100");
-    expect(screen.getByRole("button", { name: "Resend Damage Email" })).toBeEnabled();
+    expect(screen.getByText("Delivery: Sent")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resend Damage Email" })).toBeDisabled();
 
     rerender(
       <DamageEmailSendControls
@@ -76,6 +77,86 @@ describe("damage email send controls", () => {
     );
 
     expect(screen.getByRole("status")).toHaveClass("text-rose-100");
+    expect(screen.getByText("Delivery: Not sent")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send Damage Email" })).toBeEnabled();
+  });
+
+  it("requires an explicit confirmation before a sent report can be resent", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(
+      <DamageEmailSendControls
+        wording=""
+        onWordingChange={() => undefined}
+        status={null}
+        statusKind="info"
+        isSending={false}
+        isDrafting={false}
+        alreadySent
+        deliveryState="sent"
+        onDraft={() => undefined}
+        onSend={onSend}
+      />,
+    );
+
+    const resend = screen.getByRole("button", { name: "Resend Damage Email" });
+    expect(resend).toBeDisabled();
+    expect(onSend).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("checkbox", { name: "I confirm this damage report should be sent again." }));
+    expect(resend).toBeEnabled();
+    await user.click(resend);
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires a separate acknowledgement when delivery is unknown", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(
+      <DamageEmailSendControls
+        wording=""
+        onWordingChange={() => undefined}
+        status={null}
+        statusKind="info"
+        isSending={false}
+        isDrafting={false}
+        alreadySent={false}
+        deliveryState="unknown"
+        onDraft={() => undefined}
+        onSend={onSend}
+      />,
+    );
+
+    expect(screen.getByText("Delivery: Unknown / pending confirmation")).toBeInTheDocument();
+    expect(screen.getByText("Automatic delivery may already have occurred. Investigate before sending again.")).toBeInTheDocument();
+    const send = screen.getByRole("button", { name: "Send Damage Email" });
+    expect(send).toBeDisabled();
+    expect(onSend).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("checkbox", { name: "I have investigated and still want to send this report." }));
+    expect(send).toBeEnabled();
+    await user.click(send);
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a failed delivery be sent without the uncertain acknowledgement", () => {
+    render(
+      <DamageEmailSendControls
+        wording=""
+        onWordingChange={() => undefined}
+        status={null}
+        statusKind="info"
+        isSending={false}
+        isDrafting={false}
+        alreadySent={false}
+        deliveryState="failed"
+        onDraft={() => undefined}
+        onSend={() => undefined}
+      />,
+    );
+
+    expect(screen.getByText("Delivery: Failed")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send Damage Email" })).toBeEnabled();
   });
 

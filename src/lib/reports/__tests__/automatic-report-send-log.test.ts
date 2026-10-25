@@ -92,8 +92,23 @@ describe("automatic report send log", () => {
 
     expect(damageEmailTrailerLockKey(` ${trailerId.toUpperCase()} `)).toBe(`damage-email:${trailerId}`);
     expect(manual).not.toContain("automatic_report_send_log");
+    expect(manual).not.toContain(".update(");
+    expect(manual).not.toContain("dispatchAutomaticDamageReport");
+    expect(manual).not.toContain("decideFailedClaimRetry");
+    expect(manual).toContain("readScheduledDamageReportClaim");
+    expect(manual).toContain("claimDamageReportSend");
     expect(manual).toContain("alreadySent: true");
+    expect(automatic).toContain("claim_damage_report_send");
+    expect(automatic).toContain('mode: "automatic"');
+    const reader = automatic.slice(
+      automatic.indexOf("export async function readScheduledDamageReportClaim"),
+      automatic.indexOf("export async function dispatchAutomaticDamageReport"),
+    );
+    expect(reader).toContain('.select("status, provider_message_id")');
+    expect(reader).not.toContain(".update(");
+    expect(reader).not.toContain(".insert(");
     expect(automatic).not.toContain("pg_advisory_xact_lock");
+    expect(automatic).not.toContain("decideFailedClaimRetry");
     expect(decideFailedClaimRetry({ status: "claimed", providerMessageId: null, historyHasSent: false })).toBe("skip");
     expect(decideFailedClaimRetry({ status: "failed", providerMessageId: "gmail-accepted", historyHasSent: false })).toBe("skip");
     expect(decideFailedClaimRetry({ status: "failed", providerMessageId: null, historyHasSent: true })).toBe("skip");

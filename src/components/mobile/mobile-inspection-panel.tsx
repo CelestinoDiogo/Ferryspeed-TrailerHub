@@ -4,6 +4,8 @@ import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import { Camera, Upload } from "lucide-react";
 import type { TrailerActivityRow } from "@/lib/trailer-activity";
+import { InsuranceDamageFormLoader } from "@/components/vessel/insurance-damage-form-loader";
+import { INSURANCE_FORM_REQUIRED_MESSAGE } from "@/lib/operations/insurance-damage-report";
 import { VESSEL_INSPECTION_PHOTO_UI_CATEGORIES } from "@/lib/vessel-inspection-photos";
 
 const MAX_PHOTO_SIZE = 10 * 1024 * 1024;
@@ -93,6 +95,11 @@ export function MobileInspectionPanel({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadedPhotos, setUploadedPhotos] = useState<Array<{ id: string; previewUrl: string; label: string }>>([]);
+  const [insuranceStatus, setInsuranceStatus] = useState<"pending_signature" | "signed" | null>(null);
+
+  useEffect(() => {
+    setInsuranceStatus(null);
+  }, [trailer?.vesselTrailerId]);
 
   useEffect(() => {
     return () => {
@@ -133,6 +140,7 @@ export function MobileInspectionPanel({
     frontRequired && !progress.frontTemperature.trim() ? `Front temperature (${expectedUnit}) is required.` : null,
     rearRequired && !progress.rearTemperature.trim() ? `Rear temperature (${expectedUnit}) is required.` : null,
     progress.damage === "yes" && !progress.damageDescription.trim() ? "Damage description is required when damage is marked as yes." : null,
+    progress.damage === "yes" && insuranceStatus !== "pending_signature" && insuranceStatus !== "signed" ? INSURANCE_FORM_REQUIRED_MESSAGE : null,
   ].filter((item): item is string => Boolean(item));
 
   const handleSelectPhoto = (file: File | null) => {
@@ -248,6 +256,13 @@ export function MobileInspectionPanel({
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 />
               </label>
+              <InsuranceDamageFormLoader
+                vesselTrailerId={trailer.vesselTrailerId}
+                vesselOperationId={trailer.operationId}
+                trailerNumber={trailer.trailerNumber}
+                refreshKey={uploadedPhotos.length}
+                onStatusChange={setInsuranceStatus}
+              />
             </>
           ) : null}
 

@@ -716,4 +716,92 @@ describe("executeMobileAction", () => {
     expect(result.conflict?.code).toBe("load_status_blocked");
     expect(result.message).toContain("controlled by Delivery");
   });
+
+  it("does not complete a damaged inspection before the insurance form is saved", async () => {
+    const supabase = createSupabaseMock({
+      vessel_operation_trailers: [
+        {
+          id: "vt-1",
+          vessel_operation_id: "op-1",
+          trailer_id: "trailer-1",
+          trailer_number: "FS1001",
+          arrival_status: "arrived",
+          arrival_record_id: "trailer-1",
+          status: "arrived",
+          inspection_started_at: "2026-07-26T10:00:00.000Z",
+          inspection_completed_at: null,
+          expected_front_temperature: 2,
+          expected_rear_temperature: 3,
+          expected_temperature_unit: "C",
+          temperature_required: null,
+          has_damage: false,
+          has_temperature_alert: false,
+        },
+      ],
+    });
+
+    const result = await executeMobileAction(supabase, user, {
+      actionType: "COMPLETE_INSPECTION",
+      payload: {
+        vesselTrailerId: "vt-1",
+        trailerNumber: "FS1001",
+        frontTemperature: 2,
+        rearTemperature: 3,
+        unit: "C",
+        notes: "",
+        damage: { hasDamage: true, damageDescription: "Curtain tear" },
+      },
+    });
+
+    expect(result.status).toBe("failed");
+    expect(result.retryable).toBe(false);
+    expect(result.message).toContain("insurance damage form");
+  });
+
+  it("does not clear inspection damage while an insurance report is pending or signed", async () => {
+    const supabase = createSupabaseMock({
+      vessel_operation_trailers: [
+        {
+          id: "vt-1",
+          vessel_operation_id: "op-1",
+          trailer_id: "trailer-1",
+          trailer_number: "FS1001",
+          arrival_status: "arrived",
+          arrival_record_id: "trailer-1",
+          status: "arrived",
+          inspection_started_at: "2026-07-26T10:00:00.000Z",
+          inspection_completed_at: null,
+          expected_front_temperature: 2,
+          expected_rear_temperature: 3,
+          expected_temperature_unit: "C",
+          temperature_required: null,
+          has_damage: true,
+          has_temperature_alert: false,
+        },
+      ],
+      insurance_damage_reports: [
+        {
+          id: "report-1",
+          vessel_trailer_id: "vt-1",
+          status: "signed",
+        },
+      ],
+    });
+
+    const result = await executeMobileAction(supabase, user, {
+      actionType: "SAVE_INSPECTION_PROGRESS",
+      payload: {
+        vesselTrailerId: "vt-1",
+        trailerNumber: "FS1001",
+        frontTemperature: 2,
+        rearTemperature: 3,
+        unit: "C",
+        notes: "",
+        damage: { hasDamage: false },
+      },
+    });
+
+    expect(result.status).toBe("failed");
+    expect(result.message).toContain("cannot be cleared");
+  });
 });

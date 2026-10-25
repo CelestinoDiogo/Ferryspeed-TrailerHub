@@ -7,6 +7,55 @@ export const DAMAGE_EMAIL_NOTICE_PARAM = "damageEmailNotice";
 
 export type AutomaticDamageEmailStatus = "sent" | "not_sent" | "unconfirmed" | "accepted_unconfirmed" | "not_attempted";
 export type DamageEmailNotice = "not_sent" | "unconfirmed" | "accepted_unconfirmed";
+export type DamageReportDeliveryState = "not_sent" | "failed" | "sent" | "unknown";
+
+export const DAMAGE_REPORT_DELIVERY_LABEL: Record<DamageReportDeliveryState, string> = {
+  not_sent: "Not sent",
+  failed: "Failed",
+  sent: "Sent",
+  unknown: "Unknown / pending confirmation",
+};
+
+export const DAMAGE_REPORT_UNCERTAIN_WARNING =
+  "Automatic delivery may already have occurred. Investigate before sending again.";
+
+export function deriveDamageReportDelivery(input: {
+  historyStatuses: readonly string[];
+  automaticStatus: "claimed" | "sent" | "failed" | null;
+  automaticProviderMessageId?: string | null;
+}): { state: DamageReportDeliveryState; alreadySent: boolean; uncertain: boolean } {
+  const alreadySent = input.historyStatuses.includes("sent") || input.automaticStatus === "sent";
+  if (alreadySent) {
+    return { state: "sent", alreadySent: true, uncertain: false };
+  }
+
+  if (input.automaticStatus === "claimed" || Boolean(input.automaticProviderMessageId?.trim()) || input.historyStatuses.includes("queued")) {
+    return { state: "unknown", alreadySent: false, uncertain: true };
+  }
+
+  if (input.historyStatuses.includes("failed") || input.automaticStatus === "failed") {
+    return { state: "failed", alreadySent: false, uncertain: false };
+  }
+
+  return { state: "not_sent", alreadySent: false, uncertain: false };
+}
+
+export function decideManualDamageSend(input: {
+  alreadySent: boolean;
+  uncertain: boolean;
+  resend: boolean;
+  acknowledgeUncertain: boolean;
+}): "send" | "require_resend" | "require_acknowledgement" {
+  if (input.alreadySent && !input.resend) {
+    return "require_resend";
+  }
+
+  if (!input.alreadySent && input.uncertain && !input.acknowledgeUncertain) {
+    return "require_acknowledgement";
+  }
+
+  return "send";
+}
 
 export const automaticEmailStatusFromOutcome = (outcome: string | undefined): AutomaticDamageEmailStatus => {
   if (outcome === "sent") {

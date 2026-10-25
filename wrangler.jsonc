@@ -15,7 +15,8 @@
 			// Self-reference service binding, the service name must match the worker name
 			// see https://opennext.js.org/cloudflare/caching
 			"binding": "WORKER_SELF_REFERENCE",
-			"service": "ferryspeed-trailerhub"
+			"service": "ferryspeed-trailerhub",
+			"environment": "production"
 		}
 	],
 	"images": {
