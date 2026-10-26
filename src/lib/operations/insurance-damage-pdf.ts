@@ -39,6 +39,8 @@ export type InsurancePdfInput = {
   inspectionCompletedAt: string | null;
   reportCreatedAt: string | null;
   completedAt: string;
+  incidentNumber?: string | null;
+  quayResponsible?: string | null;
   signerName: string;
   operator: string | null;
   marks: InsurancePdfMark[];
@@ -268,7 +270,9 @@ export function planInsuranceDamagePdf(input: InsurancePdfInput): InsurancePdfPl
 
   addText("Insurance Damage Report", 16);
   addGap(6);
-  addText(`Report reference: ${input.reportReference}`, 11);
+  addText(`Incident Number: ${input.incidentNumber?.trim() ?? ""}`, 11);
+  addText(`Quay Responsible: ${input.quayResponsible?.trim() ?? ""}`, 11);
+  addText(`TrailerHub Report Number: ${input.reportReference}`, 11);
   addText(`Trailer: ${recorded(input.trailerNumber)}`, 11);
   addText(`Vessel: ${recorded(input.vesselName)}`, 11);
   addText(`Voyage / sailing reference: ${recorded(input.sailingReference)}`, 11);

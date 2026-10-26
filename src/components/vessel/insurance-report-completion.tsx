@@ -10,6 +10,8 @@ type InsuranceReportCompletionProps = {
   vesselOperationId: string;
   vesselTrailerId: string;
   trailerNumber: string;
+  incidentNumber?: string;
+  quayResponsible?: string;
   status: "pending_signature" | "signed";
   canSign: boolean;
   blockedReason?: string | null;
@@ -42,6 +44,8 @@ export function InsuranceReportCompletion({
   vesselOperationId,
   vesselTrailerId,
   trailerNumber,
+  incidentNumber = "",
+  quayResponsible = "",
   status,
   canSign,
   blockedReason = null,
@@ -85,6 +89,8 @@ export function InsuranceReportCompletion({
       const payload = await authorizedFetch(`/api/vessel-operations/${vesselOperationId}/insurance-damage/sign`, "POST", {
         vesselTrailerId,
         signerName,
+        incidentNumber,
+        quayResponsible,
         confirm: true,
         signaturePng,
       });

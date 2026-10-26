@@ -6,11 +6,17 @@ import { buildInsuranceDamagePdf } from "@/lib/operations/insurance-damage-pdf";
 import { decideInsuranceEmailClaim, deliverInsurancePdfEmail, insuranceEmailDeliveryState, type InsuranceEmailDeliveryState } from "@/lib/operations/insurance-damage-email";
 import { FERRYSPEED_LOGO_PNG_BASE64 } from "@/lib/operations/insurance-damage-logo";
 import {
-  createInsuranceReportReference,
+  INSURANCE_INCIDENT_NUMBER_MAX,
+  INSURANCE_QUAY_RESPONSIBLE_MAX,
+  normalizeInsuranceOptionalField,
+  storePendingInsuranceReportDetails,
+} from "@/lib/operations/insurance-damage-report";
+import {
   INSURANCE_DAMAGE_REPORT_BUCKET,
   INSURANCE_PDF_TOO_LARGE_MESSAGE,
   insurancePdfExceedsEmailLimit,
   insuranceReportStoragePrefix,
+  insuranceReportUploadReusesStoredReference,
 } from "@/lib/operations/insurance-report-reference";
 import { createDamageReportServiceClient } from "@/lib/reports/automatic-damage-report";
 import { VESSEL_INSPECTION_PHOTO_BUCKET } from "@/lib/vessel-inspection-photos";
@@ -33,6 +39,8 @@ export async function signInsuranceDamageReportOnServer(input: {
   signerName: string;
   operator: string;
   signaturePng: Uint8Array;
+  incidentNumber?: string | null;
+  quayResponsible?: string | null;
 }) {
   const client = createDamageReportServiceClient();
   if (!client) {
@@ -41,7 +49,7 @@ export async function signInsuranceDamageReportOnServer(input: {
 
   const reportResult = await client
     .from("insurance_damage_reports")
-    .select("id, status, created_at, vessel_operation_id, vessel_trailer_id")
+    .select("id, status, created_at, vessel_operation_id, vessel_trailer_id, report_reference, incident_number, quay_responsible")
     .eq("vessel_trailer_id", input.vesselTrailerId)
     .eq("vessel_operation_id", input.vesselOperationId)
     .maybeSingle();
@@ -80,7 +88,38 @@ export async function signInsuranceDamageReportOnServer(input: {
     photos.push({ fileName: photo.file_name?.trim() || "Inspection photograph", bytes, contentType });
   }
 
-  const reportReference = createInsuranceReportReference();
+  let incidentNumber: string | null;
+  let quayResponsible: string | null;
+  try {
+    incidentNumber = normalizeInsuranceOptionalField(input.incidentNumber ?? reportResult.data.incident_number, INSURANCE_INCIDENT_NUMBER_MAX);
+    quayResponsible = normalizeInsuranceOptionalField(input.quayResponsible ?? reportResult.data.quay_responsible, INSURANCE_QUAY_RESPONSIBLE_MAX);
+  } catch (validationError) {
+    return { ok: false as const, status: 400, error: validationError instanceof Error ? validationError.message : "The insurance report details are not valid." };
+  }
+
+  const storedDetails = await storePendingInsuranceReportDetails(client, {
+    reportId: reportResult.data.id,
+    incidentNumber,
+    quayResponsible,
+  });
+  if (storedDetails.error) {
+    return { ok: false as const, status: 409, error: storedDetails.error };
+  }
+
+  const reusesStoredReference = insuranceReportUploadReusesStoredReference(reportResult.data.report_reference);
+  const allocated = await client.rpc("allocate_insurance_report_reference", {
+    p_report_id: reportResult.data.id,
+    p_vessel_operation_id: input.vesselOperationId,
+  });
+  const reportReference = typeof allocated.data === "string" ? allocated.data.trim() : "";
+  if (allocated.error || !reportReference) {
+    return {
+      ok: false as const,
+      status: 503,
+      error: allocated.error?.message || "The insurance report number could not be allocated.",
+    };
+  }
+
   const prefix = insuranceReportStoragePrefix(input.vesselOperationId, input.vesselTrailerId, reportReference);
   const signaturePath = `${prefix}signature.png`;
   const pdfPath = `${prefix}report.pdf`;
@@ -95,6 +134,8 @@ export async function signInsuranceDamageReportOnServer(input: {
     inspectionCompletedAt: recordedDate(trailerResult.data.inspection_completed_at),
     reportCreatedAt: recordedDate(reportResult.data.created_at),
     completedAt: formatVesselDateTime(completedAt),
+    incidentNumber,
+    quayResponsible,
     signerName: input.signerName,
     operator: input.operator,
     marks: markResult.data.map((mark) => ({
@@ -116,7 +157,7 @@ export async function signInsuranceDamageReportOnServer(input: {
 
   const signatureUpload = await client.storage.from(INSURANCE_DAMAGE_REPORT_BUCKET).upload(signaturePath, input.signaturePng, {
     contentType: "image/png",
-    upsert: false,
+    upsert: reusesStoredReference,
   });
   if (signatureUpload.error) {
     return { ok: false as const, status: 503, error: "The signature could not be stored." };
@@ -124,7 +165,7 @@ export async function signInsuranceDamageReportOnServer(input: {
 
   const pdfUpload = await client.storage.from(INSURANCE_DAMAGE_REPORT_BUCKET).upload(pdfPath, pdf, {
     contentType: "application/pdf",
-    upsert: false,
+    upsert: reusesStoredReference,
   });
   if (pdfUpload.error) {
     return { ok: false as const, status: 503, error: "The insurance PDF could not be stored." };

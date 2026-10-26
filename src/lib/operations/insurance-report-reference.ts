@@ -13,6 +13,9 @@ export const createInsuranceReportReference = () => {
   return `IDR-${chunk(0, 8)}-${chunk(8, 4)}`;
 };
 
+export const insuranceReportUploadReusesStoredReference = (storedReference: string | null | undefined) =>
+  Boolean(storedReference?.trim());
+
 export const insuranceReportStoragePrefix = (vesselOperationId: string, vesselTrailerId: string, reportReference: string) =>
   `insurance-reports/${vesselOperationId}/${vesselTrailerId}/${reportReference}/`;
 

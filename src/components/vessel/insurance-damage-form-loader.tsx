@@ -32,6 +32,9 @@ export function InsuranceDamageFormLoader({
   onStatusChange,
 }: InsuranceDamageFormLoaderProps) {
   const [marks, setMarks] = useState<InsuranceDamageMarkDraft[]>([]);
+  const [incidentNumber, setIncidentNumber] = useState("");
+  const [quayResponsible, setQuayResponsible] = useState("");
+  const [savedDetailsKey, setSavedDetailsKey] = useState("\u0000");
   const [storedPhotos, setStoredPhotos] = useState<InsuranceDamagePhotoOption[]>(photos);
   const [status, setStatus] = useState<InsuranceDamageReportStatus | null>(null);
   const [saving, setSaving] = useState(false);
@@ -81,6 +84,11 @@ export function InsuranceDamageFormLoader({
 
       setMarks(loaded.marks);
       setSavedMarkKey(JSON.stringify(loaded.marks));
+      const loadedIncident = loaded.report?.incidentNumber ?? "";
+      const loadedQuay = loaded.report?.quayResponsible ?? "";
+      setIncidentNumber(loadedIncident);
+      setQuayResponsible(loadedQuay);
+      setSavedDetailsKey(`${loadedIncident}\u0000${loadedQuay}`);
       publishStatus(loaded.report?.status ?? null);
     };
 
@@ -115,6 +123,8 @@ export function InsuranceDamageFormLoader({
         operator,
         marks,
         allowedPhotoIds: storedPhotos.map((photo) => photo.id),
+        incidentNumber,
+        quayResponsible,
       });
     } catch (saveError) {
       setSaving(false);
@@ -129,6 +139,7 @@ export function InsuranceDamageFormLoader({
     }
 
     setSavedMarkKey(JSON.stringify(marks));
+    setSavedDetailsKey(`${incidentNumber}\u0000${quayResponsible}`);
     publishStatus(saved.reportId ? "pending_signature" : null);
     setMessage(saved.reportId
       ? `Insurance damage form saved for ${trailerNumber}. Continue the vessel discharge when you are ready.`
@@ -136,7 +147,8 @@ export function InsuranceDamageFormLoader({
   };
 
   const markKey = JSON.stringify(marks);
-  const unsavedMarks = status === "pending_signature" && markKey !== savedMarkKey;
+  const detailsKey = `${incidentNumber}\u0000${quayResponsible}`;
+  const unsavedMarks = status === "pending_signature" && (markKey !== savedMarkKey || detailsKey !== savedDetailsKey);
 
   return (
     <>
@@ -144,12 +156,19 @@ export function InsuranceDamageFormLoader({
         marks={marks}
         photos={storedPhotos}
         status={status}
+        incidentNumber={incidentNumber}
+        quayResponsible={quayResponsible}
         disabled={disabled}
         saving={saving}
         message={message}
         error={error}
         onChange={(next) => {
           setMarks(next);
+          setMessage(null);
+        }}
+        onDetailsChange={(details) => {
+          setIncidentNumber(details.incidentNumber);
+          setQuayResponsible(details.quayResponsible);
           setMessage(null);
         }}
         onSave={() => {
@@ -161,6 +180,8 @@ export function InsuranceDamageFormLoader({
           vesselOperationId={vesselOperationId}
           vesselTrailerId={vesselTrailerId}
           trailerNumber={trailerNumber}
+          incidentNumber={incidentNumber}
+          quayResponsible={quayResponsible}
           status={status}
           canSign={status === "pending_signature" && marks.length > 0 && !disabled && !saving && !unsavedMarks}
           blockedReason={unsavedMarks ? "Save the insurance form before signing." : null}

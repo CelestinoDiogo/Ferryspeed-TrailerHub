@@ -27,11 +27,14 @@ type InsuranceDamageFormProps = {
   marks: InsuranceDamageMarkDraft[];
   photos: InsuranceDamagePhotoOption[];
   status: InsuranceDamageReportStatus | null;
+  incidentNumber?: string;
+  quayResponsible?: string;
   disabled?: boolean;
   saving?: boolean;
   message?: string | null;
   error?: string | null;
   onChange: (marks: InsuranceDamageMarkDraft[]) => void;
+  onDetailsChange?: (details: { incidentNumber: string; quayResponsible: string }) => void;
   onSave: () => void;
 };
 
@@ -47,11 +50,14 @@ export function InsuranceDamageForm({
   marks,
   photos,
   status,
+  incidentNumber = "",
+  quayResponsible = "",
   disabled = false,
   saving = false,
   message = null,
   error = null,
   onChange,
+  onDetailsChange,
   onSave,
 }: InsuranceDamageFormProps) {
   const [view, setView] = useState<InsuranceDamageDiagramView>("left");
@@ -95,6 +101,28 @@ export function InsuranceDamageForm({
           ? INSURANCE_REPORT_SIGNED_MESSAGE
           : "Save & Continue keeps this report under Pending Signature. It does not sign the report, create a PDF, or send an email."}
       </p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <label className="text-sm text-slate-200">
+          Incident Number
+          <input
+            value={incidentNumber}
+            maxLength={80}
+            disabled={locked}
+            onChange={(event) => onDetailsChange?.({ incidentNumber: event.target.value, quayResponsible })}
+            className="mt-1 w-full rounded-2xl border border-white/10 bg-slate-950 px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="text-sm text-slate-200">
+          Quay Responsible
+          <input
+            value={quayResponsible}
+            maxLength={120}
+            disabled={locked}
+            onChange={(event) => onDetailsChange?.({ incidentNumber, quayResponsible: event.target.value })}
+            className="mt-1 w-full rounded-2xl border border-white/10 bg-slate-950 px-3 py-2 text-sm"
+          />
+        </label>
+      </div>
       <div className="mt-4">
         <InsuranceTrailerDiagram view={view} marks={marks} disabled={locked} onViewChange={setView} onPlace={addMark} />
       </div>

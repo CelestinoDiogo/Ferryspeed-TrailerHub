@@ -73,13 +73,35 @@ describe("insurance damage form", () => {
     );
 
     expect(html).toContain("Insurance Damage Form");
+    expect(html).toContain("Incident Number");
+    expect(html).toContain("Quay Responsible");
     expect(html).toContain("Ferryspeed trailer diagram");
     expect(html).toContain("Curtain tear");
     expect(html).toContain("Rear frame scrape");
     expect(html).toContain("door.jpg");
     expect(html).toContain("Remove mark");
     expect(html).toContain("Save &amp; Continue");
+    expect(html).toContain('value=""');
     expect(html).not.toContain("Send Damage Email");
+  });
+
+  it("shows a blank incident number and the quay responsible", () => {
+    const html = renderToString(
+      <InsuranceDamageForm
+        marks={[mark()]}
+        photos={photos}
+        status="pending_signature"
+        incidentNumber=""
+        quayResponsible="Harbour Office"
+        onChange={() => undefined}
+        onSave={() => undefined}
+      />,
+    );
+
+    expect(html).toContain("Incident Number");
+    expect(html).toContain("Quay Responsible");
+    expect(html).toContain("Harbour Office");
+    expect(html).toContain('value=""');
   });
 
   it("keeps a signed report from being edited", () => {

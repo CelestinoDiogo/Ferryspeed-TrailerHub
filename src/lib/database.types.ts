@@ -677,6 +677,8 @@ export type Database = {
           signed_by: string | null;
           signer_name: string | null;
           report_reference: string | null;
+          incident_number: string | null;
+          quay_responsible: string | null;
           signature_storage_path: string | null;
           pdf_storage_path: string | null;
         };
@@ -858,6 +860,13 @@ export type Database = {
       };
     };
     Functions: {
+      allocate_insurance_report_reference: {
+        Args: {
+          p_report_id: string;
+          p_vessel_operation_id: string;
+        };
+        Returns: string;
+      };
       sign_insurance_damage_report: {
         Args: {
           p_report_id: string;

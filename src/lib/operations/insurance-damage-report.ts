@@ -43,6 +43,24 @@ export const INSURANCE_DAMAGE_CLEAR_BLOCKED_MESSAGE =
 export const INSURANCE_REPORT_SIGNED_MESSAGE =
   "This insurance report is signed and cannot be changed.";
 
+export const INSURANCE_INCIDENT_NUMBER_MAX = 80;
+export const INSURANCE_QUAY_RESPONSIBLE_MAX = 120;
+
+export const normalizeInsuranceOptionalField = (value: string | null | undefined, maxLength: number) => {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed) {
+    return null;
+  }
+
+  if (trimmed.length > maxLength) {
+    throw new Error(maxLength === INSURANCE_INCIDENT_NUMBER_MAX
+      ? "Incident Number must be 80 characters or fewer."
+      : "Quay Responsible must be 120 characters or fewer.");
+  }
+
+  return trimmed;
+};
+
 export const INSURANCE_STATUS_UNCONFIRMED_MESSAGE =
   "Insurance damage form status could not be confirmed. The inspection was not changed.";
 
@@ -157,7 +175,7 @@ export async function readInsuranceDamageReportStatus(client: InsuranceClient, v
 export async function loadInsuranceDamageReport(client: InsuranceClient, vesselTrailerId: string) {
   const reportResult = await client
     .from("insurance_damage_reports")
-    .select("id, status, vessel_operation_id, updated_at")
+    .select("id, status, vessel_operation_id, updated_at, incident_number, quay_responsible")
     .eq("vessel_trailer_id", vesselTrailerId)
     .maybeSingle();
 
@@ -217,6 +235,8 @@ export async function loadInsuranceDamageReport(client: InsuranceClient, vesselT
       status: reportResult.data.status,
       vesselOperationId: reportResult.data.vessel_operation_id,
       updatedAt: reportResult.data.updated_at,
+      incidentNumber: reportResult.data.incident_number?.trim() ?? "",
+      quayResponsible: reportResult.data.quay_responsible?.trim() ?? "",
     },
     marks,
     error: null,
@@ -231,6 +251,8 @@ export async function savePendingInsuranceDamageReport(
     operator: string;
     marks: InsuranceDamageMarkDraft[];
     allowedPhotoIds: readonly string[];
+    incidentNumber?: string | null;
+    quayResponsible?: string | null;
   },
 ) {
   if (input.marks.length > 0) {
@@ -256,5 +278,47 @@ export async function savePendingInsuranceDamageReport(
     return { reportId: null, error: error.message };
   }
 
+  if (!data) {
+    return { reportId: null, error: null };
+  }
+
+  const details = await storePendingInsuranceReportDetails(client, {
+    reportId: data,
+    incidentNumber: normalizeInsuranceOptionalField(input.incidentNumber, INSURANCE_INCIDENT_NUMBER_MAX),
+    quayResponsible: normalizeInsuranceOptionalField(input.quayResponsible, INSURANCE_QUAY_RESPONSIBLE_MAX),
+  });
+  if (details.error) {
+    return { reportId: data, error: details.error };
+  }
+
   return { reportId: data, error: null };
+}
+
+export async function storePendingInsuranceReportDetails(
+  client: InsuranceClient,
+  input: {
+    reportId: string;
+    incidentNumber: string | null;
+    quayResponsible: string | null;
+  },
+) {
+  const { data, error } = await client
+    .from("insurance_damage_reports")
+    .update({
+      incident_number: input.incidentNumber,
+      quay_responsible: input.quayResponsible,
+    })
+    .eq("id", input.reportId)
+    .eq("status", "pending_signature")
+    .select("id");
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  if (!data?.length) {
+    return { error: INSURANCE_REPORT_SIGNED_MESSAGE };
+  }
+
+  return { error: null };
 }

@@ -233,8 +233,8 @@ describe("insurance completion migration and routes", () => {
     const pdfRoute = readFileSync(path.resolve(process.cwd(), "src/app/api/vessel-operations/[id]/insurance-damage/pdf/route.ts"), "utf8");
     const photoBucket = readFileSync(path.resolve(process.cwd(), "supabase/migrations/026_fix_vessel_inspection_photo_storage.sql"), "utf8");
     const completion = readFileSync(path.resolve(process.cwd(), "src/components/vessel/insurance-report-completion.tsx"), "utf8");
-    const generatedAt = server.indexOf("buildInsuranceDamagePdf");
-    const sizeCheck = server.indexOf("insurancePdfExceedsEmailLimit");
+    const generatedAt = server.indexOf("await buildInsuranceDamagePdf");
+    const sizeCheck = server.indexOf("if (insurancePdfExceedsEmailLimit");
     const signatureUpload = server.indexOf("INSURANCE_DAMAGE_REPORT_BUCKET).upload(signaturePath");
     const signed = server.indexOf('rpc("sign_insurance_damage_report"');
 

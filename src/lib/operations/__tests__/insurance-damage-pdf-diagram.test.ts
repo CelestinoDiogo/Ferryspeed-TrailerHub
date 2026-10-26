@@ -128,7 +128,13 @@ describe("insurance PDF trailer diagram", () => {
 
     expect(pdfRoute).toContain("downloadInsuranceDamagePdf");
     expect(pdfRoute).not.toContain("buildInsuranceDamagePdf");
-    expect(server.indexOf("buildInsuranceDamagePdf")).toBeLessThan(server.indexOf('rpc("sign_insurance_damage_report"'));
+    const allocated = server.indexOf('rpc("allocate_insurance_report_reference"');
+    const generated = server.indexOf("await buildInsuranceDamagePdf");
+    const signed = server.indexOf('rpc("sign_insurance_damage_report"');
+    expect(allocated).toBeGreaterThan(-1);
+    expect(allocated).toBeLessThan(generated);
+    expect(generated).toBeLessThan(signed);
+    expect(server).not.toContain("createInsuranceReportReference");
     expect(server).not.toContain("update(");
   });
 });

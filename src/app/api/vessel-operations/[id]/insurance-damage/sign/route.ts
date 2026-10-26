@@ -15,6 +15,8 @@ const paramsSchema = z.object({ id: z.string().uuid() });
 const bodySchema = z.object({
   vesselTrailerId: z.string().uuid(),
   signerName: z.string().trim().min(2).max(120),
+  incidentNumber: z.string().trim().max(80).optional(),
+  quayResponsible: z.string().trim().max(120).optional(),
   confirm: z.literal(true),
   signaturePng: z.string().trim().min(32).max(800_000),
 });
@@ -39,6 +41,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       vesselOperationId: parsedParams.id,
       vesselTrailerId: payload.vesselTrailerId,
       signerName: payload.signerName,
+      incidentNumber: payload.incidentNumber ?? "",
+      quayResponsible: payload.quayResponsible ?? "",
       operator: user.email ?? user.id,
       signaturePng,
     });
@@ -49,6 +53,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return Response.json({ message: "Insurance damage report signed.", reportReference: signed.reportReference });
   } catch (error) {
     if (error instanceof z.ZodError) {
+      const tooLong = error.issues.find((issue) => issue.code === "too_big");
+      if (tooLong?.path[0] === "incidentNumber") {
+        return Response.json({ error: "Incident Number must be 80 characters or fewer." }, { status: 400 });
+      }
+      if (tooLong?.path[0] === "quayResponsible") {
+        return Response.json({ error: "Quay Responsible must be 120 characters or fewer." }, { status: 400 });
+      }
       return Response.json({ error: "Confirm the signer name and signature before completing the report." }, { status: 400 });
     }
 
